@@ -7,6 +7,8 @@ from app.config import Settings
 from app.core import Core
 from app.failsafe import ErrorThrottle
 from app.runtime import Runtime
+from app.texts import EN, RU, UK
+from app.tray import Tray
 
 
 def runtime_for(path, data):
@@ -22,6 +24,46 @@ def runtime_for(path, data):
     rt._cfg_mtime = rt._mtime()
     rt._cfg_checked = 0.0
     return rt
+
+
+class Calls:
+    """Трей и окна: записывает, какие методы вызваны."""
+
+    def __init__(self):
+        self.names = []
+
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: self.names.append(name)
+
+
+def test_language_change_applies_at_once_and_rebuilds_the_menu_and_windows(tmp_path):
+    path = tmp_path / config.CONFIG_NAME
+    config.save(path, config.Config())
+    rt = runtime_for(path, tmp_path)
+    rt.tray, rt.report, rt.warn = Calls(), Calls(), Calls()
+    changed = config.load(path)
+    config.set_language(changed, "en")
+    config.save(path, changed)
+    os.utime(path, ns=(10**18, 10**18 + 10**9))
+
+    rt._reload_config(datetime(2026, 10, 26, 19, 36))
+
+    assert rt.cfg.texts == EN
+    assert (rt.tray.names, rt.report.names, rt.warn.names) == (["refresh_menu"], ["hide"], ["hide"])
+
+
+def test_tray_menu_labels_follow_the_current_texts():
+    texts = dict(RU)
+    tray = Tray(
+        title=texts["app_name"],
+        stats_label=lambda: texts["tray_stats"],
+        settings_label=lambda: texts["tray_settings"],
+        on_stats=lambda: None,
+        on_settings=lambda: None,
+    )
+    assert [item.text for item in tray.icon.menu] == [RU["tray_stats"], RU["tray_settings"]]
+    texts.update(UK)
+    assert [item.text for item in tray.icon.menu] == [UK["tray_stats"], UK["tray_settings"]]
 
 
 def test_settings_file_that_could_not_be_read_is_read_again(tmp_path, monkeypatch):

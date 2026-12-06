@@ -13,14 +13,15 @@ class Tray:
         self,
         *,
         title: str,
-        stats_label: str,
-        settings_label: str,
+        stats_label: Callable[[], str],
+        settings_label: Callable[[], str],
         on_stats: Callable[[], None],
         on_settings: Callable[[], None],
     ) -> None:
+        """Подписи меню — функции: после смены языка refresh_menu() берёт их заново."""
         menu = pystray.Menu(
-            pystray.MenuItem(stats_label, lambda _icon, _item: on_stats(), default=True),
-            pystray.MenuItem(settings_label, lambda _icon, _item: on_settings()),
+            pystray.MenuItem(lambda _item: stats_label(), lambda _icon, _item: on_stats(), default=True),
+            pystray.MenuItem(lambda _item: settings_label(), lambda _icon, _item: on_settings()),
         )
         self.icon = pystray.Icon("antipererabotka", _icon_image(), title, menu)
 
@@ -30,6 +31,9 @@ class Tray:
     def set_title(self, text: str) -> None:
         if self.icon.title != text:
             self.icon.title = text
+
+    def refresh_menu(self) -> None:
+        self.icon.update_menu()
 
     def stop(self) -> None:
         self.icon.stop()

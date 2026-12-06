@@ -74,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
     data = config.data_dir(args.test)
     cfg_path = data / config.CONFIG_NAME
     first_run = not cfg_path.exists()
-    cfg, config_error = config.load_for_start(cfg_path)
+    cfg, config_error = config.load_for_start(cfg_path, winapi.ui_language())  # новый файл — на языке Windows
     winapi.set_dpi_aware()
     winapi.set_error_mode()
     instance = winapi.single_instance(MUTEX_TEST if args.test else MUTEX_NORMAL)

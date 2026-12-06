@@ -1,21 +1,24 @@
 """Окно «Отчёт перед сном» на масштабах Windows 100/125/150 %: помещается на экран, нижние кнопки видны, размер меняется."""
 
 import tkinter as tk
+from datetime import date
 
 import pytest
 
-from app import ai_watch, config, winapi
+from app import ai_watch
+from app.texts import TEXTS
 from app.ui_report import ReportWindow
 
-T = config.DEFAULT_TEXTS
 AI_NAMES = ("Code.exe", "claude.exe", "codex.exe", "node.exe", "python.exe")
 SCALES = [96 / 72, 120 / 72, 144 / 72]  # масштаб Windows 100 %, 125 %, 150 % (Tk считает пункты по DPI)
 
 
-def view():
+def view(language="ru"):
+    T = TEXTS[language]
     return {
+        "brand": T["app_name"],
         "title": T["report_title"],
-        "date": f"{T['report_day']}: 02.11.2026",
+        "date": f"{T['report_day']}: {date(2026, 11, 2).strftime(T['date_format'])}",
         "warning": T["report_warning"].format(night="02:00"),
         "lines": [
             T["stat_active"].format(hours=10.5),
@@ -29,36 +32,27 @@ def view():
             T["stat_ai"].format(n=0),
         ],
         "week_title": T["stat_week"],
-        "week": [(f"{day:02d}.11", float(day)) for day in range(1, 8)],
+        "week": [(date(2026, 11, day).strftime(T["week_date_format"]), float(day)) for day in range(1, 8)],
+        "hours": T["hours"],
         "countdown": T["report_left"].format(left="14:59"),
         "ai": {
             "checkbox": T["ai_checkbox"],
             "checked": True,
             "enabled": True,
-            "note": T["ai_detected"].format(names=ai_watch.ai_titles(AI_NAMES)),
+            "note": T["ai_detected"].format(names=ai_watch.ai_titles(AI_NAMES, T["ai_console_agent"])),
         },
         "button": T["report_ok"],
     }
-
-
-@pytest.fixture(scope="module")
-def root():
-    """Один Tk на модуль: каждый новый Tk заново читает файлы Tcl, а на Windows это иногда срывается."""
-    winapi.set_dpi_aware()  # как в приложении: масштаб Windows доходит до Tk
-    tk_root = tk.Tk()
-    tk_root.withdraw()
-    yield tk_root
-    tk_root.destroy()
 
 
 @pytest.fixture
 def open_report(root):
     opened = []
 
-    def open_at(scale):
+    def open_at(scale, language="ru"):
         root.tk.call("tk", "scaling", scale)
         rw = ReportWindow(root, on_close=lambda: None, on_ai=lambda on: None)
-        rw.show(view())
+        rw.show(view(language))
         root.update()
         opened.append(rw)
         return rw
@@ -96,10 +90,22 @@ def test_controls_stay_on_screen(root, open_report, scale):
         assert widget.winfo_rooty() + widget.winfo_height() <= screen_h
 
 
+@pytest.mark.parametrize("language", ["uk", "en"])
+def test_other_languages_fit_the_screen_and_the_narrow_window(root, open_report, language):
+    rw = open_report(SCALES[2], language)
+    screen_h = root.winfo_screenheight()
+    for widget in (rw.win, rw._countdown, first(rw.win, tk.Button), first(rw.win, tk.Checkbutton)):
+        assert widget.winfo_rooty() + widget.winfo_height() <= screen_h
+    rw.win.geometry("400x500+0+0")
+    root.update()
+    for widget in descendants(rw.win, (tk.Label, tk.Checkbutton, tk.Button)):
+        assert widget.winfo_width() <= rw.win.winfo_width(), widget.cget("text")
+
+
 def test_window_keeps_its_height_when_ai_note_changes(root, open_report):
     rw = open_report(SCALES[1])
     height = rw.win.winfo_height()
-    rw.show({**view(), "ai": {**view()["ai"], "enabled": False, "checked": False, "note": T["ai_not_detected"]}})
+    rw.show({**view(), "ai": {**view()["ai"], "enabled": False, "checked": False, "note": TEXTS["ru"]["ai_not_detected"]}})
     root.update()
     assert rw.win.winfo_height() == height
 

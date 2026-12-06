@@ -5,7 +5,8 @@ import json
 
 import pytest
 
-from app.config import DEFAULT_TEXTS, Config, ConfigError, Settings, load, load_for_start, save, short_settings
+from app.config import DEFAULT_TEXTS, Config, ConfigError, Settings, load, load_for_start, save, set_language, short_settings, validate
+from app.texts import EN, UK
 
 APP = Path(__file__).resolve().parents[1] / "app"
 
@@ -84,6 +85,60 @@ def test_unknown_texts_are_ignored_and_missing_ones_use_defaults(tmp_path):
     assert cfg.texts["break_title"] == "Другой текст"
     assert "no_such_key" not in cfg.texts
     assert cfg.texts["break_drunk"] == DEFAULT_TEXTS["break_drunk"]
+
+
+@pytest.mark.parametrize("language, texts", [("uk", UK), ("en", EN)])
+def test_new_file_gets_the_requested_language(tmp_path, language, texts):
+    path = tmp_path / "config.json"
+    cfg, error = load_for_start(path, language)
+    assert error is None
+    assert (cfg.language, cfg.texts) == (language, texts)
+    assert load(path).texts == texts
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["language"] == language
+    assert data["texts"] == DEFAULT_TEXTS  # русские тексты по-прежнему в разделе texts
+
+
+def test_existing_file_keeps_its_language(tmp_path):
+    path = write_config(tmp_path, {})
+    cfg, error = load_for_start(path, "en")
+    assert error is None
+    assert (cfg.language, cfg.texts) == ("ru", DEFAULT_TEXTS)
+
+
+def test_own_texts_are_kept_per_language(tmp_path):
+    path = write_config(tmp_path, {"language": "en", "texts": {"break_title": "Своё"}, "texts_en": {"break_title": "My own"}})
+    cfg = load(path)
+    assert cfg.texts["break_title"] == "My own"
+    assert cfg.texts["break_drunk"] == EN["break_drunk"]
+    set_language(cfg, "ru")
+    assert cfg.texts["break_title"] == "Своё"
+    set_language(cfg, "uk")
+    assert cfg.texts == UK
+    save(path, cfg)
+    again = load(path)
+    assert (again.language, again.texts) == ("uk", UK)
+    set_language(again, "en")
+    assert again.texts["break_title"] == "My own"
+    set_language(again, "ru")
+    assert again.texts["break_title"] == "Своё"
+
+
+@pytest.mark.parametrize("data", [{"language": "de"}, {"language": 5}, {"texts_en": []}, {"texts_uk": {"break_title": 1}}])
+def test_invalid_language_data_is_rejected(tmp_path, data):
+    with pytest.raises(ConfigError):
+        load(write_config(tmp_path, data))
+
+
+def test_unknown_language_is_not_set():
+    with pytest.raises(ConfigError):
+        set_language(Config(), "de")
+
+
+def test_settings_from_the_window_are_checked_like_the_file():
+    assert validate(Settings()) == Settings()
+    with pytest.raises(ConfigError):
+        validate(Settings(night_time="08:30"))
 
 
 def test_broken_json_at_start_uses_defaults_and_keeps_the_file(tmp_path):
