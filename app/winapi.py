@@ -16,6 +16,7 @@ user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 powrprof = ctypes.WinDLL("powrprof", use_last_error=True)
 shcore = ctypes.WinDLL("shcore", use_last_error=True)
+shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 
 KEY_FILE = "antipererabotka.key"
 CONSENT_STORE = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore"
@@ -130,6 +131,18 @@ def set_dpi_aware() -> None:
         shcore.SetProcessDpiAwareness(2)
     except (OSError, AttributeError):
         user32.SetProcessDPIAware()
+
+
+APP_USER_MODEL_ID = "Antipererabotka.Overwork"  # по нему Windows группирует окна и берёт значок для панели задач
+APPMODEL_ERROR_NO_PACKAGE = 15700  # GetCurrentPackageFullName: процесс запущен не из пакета MSIX
+
+
+def set_app_id() -> None:
+    """Свой AppUserModelID. Без него панель задач показывает значок pythonw.exe, даже если у окон свой значок.
+    Из MSIX-пакета идентичность задаёт манифест, там ничего не меняем. Вызывать до создания первого окна."""
+    length = wintypes.UINT(0)
+    if kernel32.GetCurrentPackageFullName(ctypes.byref(length), None) == APPMODEL_ERROR_NO_PACKAGE:
+        shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
 
 
 def ui_language() -> str:

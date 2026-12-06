@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap5 desktop desktop4 desktop6 rescap">
+  <!-- {{VERSION}} и {{PUBLISHER}} подставляет build_layout.py. -->
+  <Identity Name="antipererabotka" Publisher="{{PUBLISHER}}" Version="{{VERSION}}" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>Антипереработка</DisplayName>
+    <PublisherDisplayName>antipererabotka</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <!-- Без этого записи в %LOCALAPPDATA% уходили бы в отдельную папку пакета: настройки и журнал разошлись бы с обычным запуском. -->
+    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <!-- Языки интерфейса, первый — по умолчанию. Сами тексты приложение берёт из app/texts.py; название в «Пуске» общее. -->
+  <Resources>
+    <Resource Language="ru-RU" />
+    <Resource Language="uk-UA" />
+    <Resource Language="en-US" />
+  </Resources>
+  <Applications>
+    <Application Id="App" Executable="antipererabotka.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="Антипереработка"
+        Description="Перерывы на воду и ночная блокировка экрана"
+        BackgroundColor="#15171c"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <!-- Запуск при входе в систему. Включается после первого запуска из меню «Пуск». -->
+        <desktop:Extension Category="windows.startupTask" Executable="antipererabotka.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="AntipererabotkaStartup" Enabled="true" DisplayName="Антипереработка" />
+        </desktop:Extension>
+        <!-- Постоянный путь для задачи Планировщика, которая поднимает приложение каждые 5 минут. -->
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="antipererabotka.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias desktop4:Subsystem="windows">
+            <uap5:ExecutionAlias Alias="antipererabotka.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+    <!-- SupportsMultipleInstances требуется для консольного псевдонима: команды работают рядом с запущенным приложением. -->
+    <Application Id="Cli" Executable="antipererabotka-cli.exe" EntryPoint="Windows.FullTrustApplication" desktop4:SupportsMultipleInstances="true">
+      <uap:VisualElements
+        DisplayName="Антипереработка: команды"
+        Description="Команды из PowerShell, например создание USB-ключа"
+        BackgroundColor="#15171c"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png"
+        AppListEntry="none" />
+      <Extensions>
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="antipererabotka-cli.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias desktop4:Subsystem="console">
+            <uap5:ExecutionAlias Alias="antipererabotka-cli.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+    <DeviceCapability Name="webcam" />
+  </Capabilities>
+</Package>

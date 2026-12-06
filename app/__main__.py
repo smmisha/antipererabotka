@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import sys
 import tkinter as tk
 from datetime import datetime
+from pathlib import Path
 from tkinter import messagebox
 
 from . import ai_watch, config, usbkey, winapi
 from .runtime import Runtime
 from .storage import Storage
+from .tray import set_window_icon
 
 MUTEX_NORMAL = "Local\\antipererabotka-main"
 MUTEX_TEST = "Local\\antipererabotka-test"
@@ -32,8 +35,13 @@ def watch_ai() -> int:
     return 0
 
 
+def command_name(program: str) -> str:
+    """Чем запускать команды из PowerShell: из MSIX-пакета свой псевдоним, из папки проекта — Python."""
+    return "antipererabotka-cli" if Path(program).name.lower().startswith("antipererabotka") else "python -m app"
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m app", description="Блокировка экрана для воды и сна.")
+    parser = argparse.ArgumentParser(prog=command_name(sys.argv[0]), description="Блокировка экрана для воды и сна.")
     parser.add_argument("--test", action="store_true", help="тестовый режим: короткие интервалы, отдельная база")
     parser.add_argument("--make-usb-key", metavar="ДИСК", help="создать USB-ключ, например E:")
     parser.add_argument("--test-key-dir", metavar="ПАПКА", help="тест: папка, которая считается съёмным диском")
@@ -52,12 +60,14 @@ def main(argv: list[str] | None = None) -> int:
     cfg, config_error = config.load_for_start(cfg_path, winapi.ui_language())  # новый файл — на языке Windows
     winapi.set_dpi_aware()
     winapi.set_error_mode()
+    winapi.set_app_id()  # до первого окна: иначе панель задач покажет значок Python
     instance = winapi.single_instance(MUTEX_TEST if args.test else MUTEX_NORMAL)
     if instance is None:
         return 0
     storage = Storage(data / config.DB_NAME)
     root = tk.Tk()
     root.withdraw()
+    set_window_icon(root)
     if first_run and not args.test:
         text = cfg.texts["first_run"].format(
             interval=int(cfg.settings.break_interval_min),
