@@ -162,7 +162,7 @@ def test_ai_defaults_match_the_spec():
     s = Settings()
     assert s.ai_mode_enabled is True
     assert s.ai_quiet_min == 10
-    assert s.ai_cap_time == "04:00"
+    assert s.ai_cap_time == "08:00"
     assert s.ai_poll_s == 15
     assert s.ai_cpu_pct == 5
     assert s.ai_io_kb == 200
@@ -187,7 +187,6 @@ def test_test_profile_for_ai_is_short():
         {"ai_cap_time": "25:00"},
         {"ai_cap_time": "01:00"},  # раньше блокировки
         {"ai_cap_time": "02:00"},  # совпадает с блокировкой
-        {"ai_cap_time": "08:00"},  # это уже утро
         {"ai_cap_time": "09:00"},  # после утра
         {"ai_poll_s": 4},
         {"ai_poll_s": 61},
@@ -209,11 +208,16 @@ def test_invalid_ai_settings_are_rejected(tmp_path, settings):
 
 
 def test_ai_cap_must_follow_a_later_night_lock(tmp_path):
-    # Блокировка в 05:00 позже обычного ai_cap_time 04:00: без нового времени конфиг неверный.
+    # Блокировка в 05:00 позже ai_cap_time 04:00: без нового времени конфиг неверный.
     with pytest.raises(ConfigError):
-        load(write_config(tmp_path, {"settings": {"night_time": "05:00"}}))
+        load(write_config(tmp_path, {"settings": {"night_time": "05:00", "ai_cap_time": "04:00"}}))
     cfg = load(write_config(tmp_path, {"settings": {"night_time": "05:00", "ai_cap_time": "06:30"}}))
     assert cfg.settings.ai_cap_time == "06:30"
+
+
+def test_ai_cap_defaults_to_the_morning(tmp_path):
+    cfg = load(write_config(tmp_path, {"settings": {"night_time": "05:00"}}))
+    assert cfg.settings.ai_cap_time == "08:00"
 
 
 def test_valid_ai_settings_are_read(tmp_path):

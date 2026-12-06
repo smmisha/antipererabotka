@@ -79,7 +79,7 @@ class Settings:
     # Режим «ИИ работает ночью». Пороги ai_cpu_pct и ai_io_kb ориентировочные, см. калибровку в README.
     ai_mode_enabled: bool = True
     ai_quiet_min: float = 10  # тишина, после которой режим «ИИ» заканчивается
-    ai_cap_time: str = "04:00"  # режим «ИИ» заканчивается в это время, даже если ИИ работает
+    ai_cap_time: str = "08:00"  # режим «ИИ» заканчивается в это время, даже если ИИ работает; 08:00 — это до утра
     ai_poll_s: float = 15
     ai_cpu_pct: float = 5  # загрузка дерева за 60 с, % одного ядра
     ai_io_kb: float = 200  # прочитано и записано деревом за 60 с, КБ
@@ -180,9 +180,9 @@ def _check_settings(section) -> dict:
     report, reminder, night = (((_minutes(t) - morning) % 1440) for t in (s.report_time, s.reminder_time, s.night_time))
     if not 0 < report <= reminder <= night < 1440:
         raise ConfigError("порядок времени: утро, отчёт, напоминание, блокировка, блокировка раньше следующего утра")
-    cap = (_minutes(s.ai_cap_time) - morning) % 1440
-    if not night < cap < 1440:
-        raise ConfigError("ai_cap_time: позже блокировки и раньше следующего утра")
+    cap = (_minutes(s.ai_cap_time) - morning) % 1440 or 1440  # 08:00 — это утро: конец дня, а не его начало
+    if not night < cap <= 1440:
+        raise ConfigError("ai_cap_time: позже блокировки и не позже следующего утра")
     return values
 
 

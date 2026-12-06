@@ -57,7 +57,7 @@ def logical_day_start(at: datetime, s: Settings) -> datetime:
 
 def at_logical_day(day_start: datetime, hhmm: str, s: Settings) -> datetime:
     """Момент ЧЧ:ММ внутри логического дня, который начался в day_start. Время до полуночи тоже попадает в день."""
-    offset = int((_clock(hhmm) - _clock(s.morning_time)) // timedelta(minutes=1)) % 1440
+    offset = int((_clock(hhmm) - _clock(s.morning_time)) // timedelta(minutes=1)) % 1440 or 1440  # утро — конец дня, а не его начало
     return day_start + timedelta(minutes=offset)
 
 
@@ -195,6 +195,16 @@ class Core:
     @property
     def warning_visible(self) -> bool:
         return self._warning_on
+
+    @property
+    def flash_spent(self) -> bool:
+        """Разблокировки флешкой на эту ночь кончились."""
+        return self.flash_used >= self.s.flash_unlocks_per_night
+
+    @property
+    def emergency_spent(self) -> bool:
+        """Разблокировки без флешки на эту ночь кончились."""
+        return self.emergency_used >= self.s.emergency_unlocks_per_night
 
     @property
     def ai_mode(self) -> bool:
@@ -502,7 +512,7 @@ class Core:
         if not self._lock_shown:
             return "wrong"
         if secret and self._flash_matches(wall, typed, secret):
-            if self.flash_used >= self.s.flash_unlocks_per_night:
+            if self.flash_spent:
                 return "usb_limit"
             self.flash_used += 1
             self._begin_unlock(now, "usb_code", self.s.usb_unlock_min)
@@ -510,7 +520,7 @@ class Core:
             self._end_ai_mode(now, "unlock", self._events)
             return ""
         if self.wait_until is None and self._emergency_matches(typed):
-            if self.emergency_used >= self.s.emergency_unlocks_per_night:
+            if self.emergency_spent:
                 return "emergency_limit"
             self.emergency_used += 1
             self.wait_until = now + timedelta(minutes=self.s.emergency_wait_min)

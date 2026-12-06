@@ -124,6 +124,7 @@ class Runtime:
                     "break_interval_min": s.break_interval_min,
                     "unlock_min": s.unlock_min,
                     "usb_unlock_min": s.usb_unlock_min,
+                    "ai_cap_time": s.ai_cap_time,
                     "flash_unlocks_per_night": s.flash_unlocks_per_night,
                     "emergency_unlocks_per_night": s.emergency_unlocks_per_night,
                 },
@@ -474,13 +475,23 @@ class Runtime:
         wall = time.time()
         morning = core.night(now).morning.strftime("%H:%M")
         title = t["ai_dark"].format(morning=morning) if core.ai_mode else t["night_title"].format(morning=morning)
+        # Код, разблокировки по которому на эту ночь кончились, не показываем: набирать его бесполезно.
         flash_label, flash_code, flash_timer = t["flash_missing"], "", ""
-        if self.flash_secret is not None:
+        if core.flash_spent:
+            flash_label = t["night_limit_usb"]
+        elif self.flash_secret is not None:
             period = core.s.flash_code_period_min * 60
             flash_label = t["flash_label"]
             flash_code = make_flash_code(self.flash_secret, flash_window(wall, period), core.s.flash_code_len)
             flash_timer = t["flash_timer"].format(left=_mmss(period - wall % period))
-        code_period = core.s.emergency_code_period_min * 60
+        code_label, code, code_timer = t["night_limit_emergency"], "", ""
+        if not core.emergency_spent:
+            period = core.s.emergency_code_period_min * 60
+            code_label = t["night_code_label"]
+            code = core.emergency_code
+            code_timer = t["night_code_timer"].format(left=_mmss(period - wall % period))
+        if core.flash_spent and core.emergency_spent:
+            flash_label, code_label = "", t["night_no_unlocks"]
         wait = ""
         if core.wait_until is not None:
             wait = t["night_wait"].format(left=_mmss((core.wait_until - now).total_seconds()))
@@ -491,9 +502,9 @@ class Runtime:
             "flash_label": flash_label,
             "flash_code": flash_code,
             "flash_timer": flash_timer,
-            "code_label": t["night_code_label"],
-            "code": core.emergency_code,
-            "code_timer": t["night_code_timer"].format(left=_mmss(code_period - wall % code_period)),
+            "code_label": code_label,
+            "code": code,
+            "code_timer": code_timer,
             "hint": t["night_code_hint"],
             "button": t["night_code_button"],
             "wait": wait,

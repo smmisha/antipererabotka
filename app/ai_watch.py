@@ -19,8 +19,6 @@ AI_TITLES = {
     "code.exe": "VS Code",
     "codex.exe": "Codex",
     "antigravity.exe": "Antigravity",
-    "node.exe": "консольный агент",
-    "python.exe": "консольный агент",
 }
 
 

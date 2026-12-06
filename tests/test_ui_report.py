@@ -7,6 +7,7 @@ import pytest
 
 from app import ai_watch
 from app.texts import TEXTS
+from app.ui_lock import CODE_BG
 from app.ui_report import ReportWindow
 
 AI_NAMES = ("Code.exe", "claude.exe", "codex.exe", "node.exe", "python.exe")
@@ -100,6 +101,12 @@ def test_other_languages_fit_the_screen_and_the_narrow_window(root, open_report,
     root.update()
     for widget in descendants(rw.win, (tk.Label, tk.Checkbutton, tk.Button)):
         assert widget.winfo_width() <= rw.win.winfo_width(), widget.cget("text")
+
+
+def test_ai_checkbox_box_is_dark(open_report):
+    """Windows заливает квадратик цветом selectcolor и без галочки: на синем он выглядел отмеченным."""
+    rw = open_report(SCALES[1])
+    assert str(rw._ai_check.cget("selectcolor")) == CODE_BG
 
 
 def test_window_keeps_its_height_when_ai_note_changes(root, open_report):

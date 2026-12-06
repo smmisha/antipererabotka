@@ -102,7 +102,7 @@ class LockScreen:
         if self._wins:
             win = self._wins[0][0]
             winapi.foreground(int(win.wm_frame(), 16))
-            if self.mode == "night" and self._entry is not None:
+            if self.mode == "night" and self._entry is not None and self._entry.winfo_manager():  # поле на экране
                 if self.root.focus_get() is not self._entry:
                     self._entry.focus_force()
             else:
@@ -229,6 +229,7 @@ def _update_break(w: dict, view: dict) -> None:
 def _update_night(w: dict, view: dict) -> None:
     waiting = bool(view["wait"])
     dark = bool(view.get("ai_view"))
+    typing = not waiting and bool(view["code"] or view["flash_code"])  # на экране есть код, который можно набрать
     w["title"].config(text=view["title"])
     w["now"].config(text=view["now"])
     w["flash_label"].config(text=view["flash_label"])
@@ -241,16 +242,15 @@ def _update_night(w: dict, view: dict) -> None:
     w["button"].config(text=view["button"])
     w["wait"].config(text=view["wait"])
     w["banner"].config(text=view["banner"])
-    for name in ("flash_label", "flash_code", "flash_timer", "code_label", "code", "code_timer", "entry"):
-        _toggle(w[name], not waiting)
-    _toggle(w["flash_code"], not waiting and bool(view["flash_code"]))
-    _toggle(w["flash_timer"], not waiting and bool(view["flash_timer"]))
+    for name in ("flash_label", "flash_code", "flash_timer", "code_label", "code", "code_timer"):
+        _toggle(w[name], not waiting and bool(view[name]))
+    _toggle(w["entry"], typing)
     # В тёмном виде одна строка текста и поле кода: без кнопки и подсказок, код вводится клавишей Enter.
     _toggle(w["logo"], not dark)  # в тёмном виде режима «ИИ» знака нет: экран спокойный
     _toggle(w["now"], not dark)
-    _toggle(w["hint"], not waiting and not dark)
-    _toggle(w["button"], not waiting and not dark)
-    _toggle(w["message"], not waiting)
+    _toggle(w["hint"], typing and not dark)
+    _toggle(w["button"], typing and not dark)
+    _toggle(w["message"], typing)
     _toggle(w["wait"], waiting)
     _toggle(w["banner"], bool(view["banner"]))
     w["entry"].config(state="normal")
