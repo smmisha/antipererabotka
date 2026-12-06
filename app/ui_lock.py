@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tkinter as tk
 from collections.abc import Callable
+from tkinter import ttk
 
 from . import winapi
 
@@ -24,6 +25,24 @@ TITLE_FONT = ("Segoe UI", 36, "bold")
 TEXT_FONT = ("Segoe UI", 18)
 SMALL_FONT = ("Segoe UI", 13)
 CODE_FONT = ("Consolas", 24, "bold")
+
+
+def dark_scrollbar(master: tk.Misc, command: Callable[..., object]) -> ttk.Scrollbar:
+    """Полоса прокрутки в цветах окна. Классическая полоса Windows светлая и цвета не принимает, поэтому берём ttk.
+    Её цвета рисует только тема clam. Тема общая для Tk, но других ttk-виджетов в приложении нет."""
+    style = ttk.Style(master)
+    style.theme_use("clam")
+    style.configure(
+        "Dark.Vertical.TScrollbar",
+        troughcolor=BG,
+        background=BUTTON,
+        bordercolor=BG,
+        lightcolor=BUTTON,
+        darkcolor=BUTTON,
+        arrowcolor=MUTED,
+    )
+    style.map("Dark.Vertical.TScrollbar", background=[("active", BUTTON_ACTIVE), ("pressed", BUTTON_ACTIVE)])
+    return ttk.Scrollbar(master, orient="vertical", style="Dark.Vertical.TScrollbar", command=command)
 
 
 class LockScreen:

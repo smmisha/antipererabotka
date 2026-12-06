@@ -9,7 +9,7 @@ from collections.abc import Callable
 from . import winapi
 from .settings_form import SECTIONS, Field
 from .texts import LANGUAGES
-from .ui_lock import ACCENT, ACCENT_ACTIVE, BG, BUTTON, BUTTON_ACTIVE, CODE_BG, FG, LINE, MUTED, ON_ACCENT, SMALL_FONT, WARN, logo
+from .ui_lock import ACCENT, ACCENT_ACTIVE, BG, BUTTON, BUTTON_ACTIVE, CODE_BG, FG, LINE, MUTED, ON_ACCENT, SMALL_FONT, WARN, dark_scrollbar, logo
 
 BRAND_FONT = ("Segoe UI", 12, "bold")
 TITLE_FONT = ("Segoe UI", 22, "bold")
@@ -83,9 +83,8 @@ class SettingsWindow:
         self._default_values = view["defaults"]
         win.title(f"{t['settings_title']} — {t['app_name']}")
         self._footer = self._build_footer(win)
-        self._scroll = tk.Scrollbar(win, orient="vertical")
         canvas = self._canvas = tk.Canvas(win, bg=BG, highlightthickness=0)
-        self._scroll.configure(command=canvas.yview)
+        self._scroll = dark_scrollbar(win, canvas.yview)
         canvas.configure(yscrollcommand=self._scroll.set)
         self._scroll.pack(side="right", fill="y")
         canvas.pack(side="left", fill="both", expand=True)

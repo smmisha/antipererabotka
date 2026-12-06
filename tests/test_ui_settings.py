@@ -2,12 +2,14 @@
 замену старого ключа и повреждённого файла переспрашивает."""
 
 import tkinter as tk
+from tkinter import ttk
 
 import pytest
 
 from app import settings_form, winapi
 from app.config import Settings
 from app.texts import TEXTS
+from app.ui_lock import BG
 from app.ui_settings import SettingsWindow
 
 SCALES = [96 / 72, 120 / 72, 144 / 72]  # масштаб Windows 100 %, 125 %, 150 %
@@ -204,6 +206,12 @@ def test_drives_and_night_are_followed_while_open(root, window):
     root.update()
     assert str(sw._key_button.cget("state")) == "disabled"
     assert sw._key_note.winfo_ismapped()
+
+
+def test_scrollbar_uses_the_window_colours(window):
+    sw, _ = window()
+    scroll = next(descendants(sw.win, ttk.Scrollbar))
+    assert ttk.Style(sw.win).lookup(str(scroll.cget("style")), "troughcolor") == BG
 
 
 def test_escape_closes_the_window(root, window):

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import tkinter as tk
 from collections.abc import Callable
+from tkinter import ttk
 
-from .ui_lock import ACCENT, ACCENT_ACTIVE, BG, CODE_BG, FG, LINE, MUTED, ON_ACCENT, SMALL_FONT, TEXT_FONT, WARN, logo
+from .ui_lock import ACCENT, ACCENT_ACTIVE, BG, CODE_BG, FG, LINE, MUTED, ON_ACCENT, SMALL_FONT, TEXT_FONT, WARN, dark_scrollbar, logo
 
 BAR = ACCENT
 REPORT_TITLE_FONT = ("Segoe UI", 26, "bold")
@@ -102,9 +103,8 @@ class ReportWindow:
         self._below_countdown = self._ai_check if self._ai_check is not None else ok
         self._set_countdown(view["countdown"])
         # Статистика и график прокручиваются, если окно ниже содержимого.
-        scroll = tk.Scrollbar(win, orient="vertical")
         canvas = tk.Canvas(win, bg=BG, highlightthickness=0)
-        scroll.configure(command=canvas.yview)
+        scroll = dark_scrollbar(win, canvas.yview)
         canvas.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         canvas.pack(side="left", fill="both", expand=True)
@@ -130,7 +130,7 @@ class ReportWindow:
         self.win = win
         self._fit(win, body, footer, scroll)
 
-    def _fit(self, win: tk.Toplevel, body: tk.Frame, footer: tk.Frame, scroll: tk.Scrollbar) -> None:
+    def _fit(self, win: tk.Toplevel, body: tk.Frame, footer: tk.Frame, scroll: ttk.Scrollbar) -> None:
         """Окно по содержимому, но не выше REPORT_MAX_HEIGHT экрана, и по центру. Что не влезло, прокручивается."""
         win.update_idletasks()
         screen_w = win.winfo_screenwidth()
