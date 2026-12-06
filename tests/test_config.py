@@ -6,7 +6,7 @@ import json
 import pytest
 
 from app.config import DEFAULT_TEXTS, Config, ConfigError, Settings, load, load_for_start, save, set_language, short_settings, validate
-from app.texts import EN, UK
+from app.texts import EN, OLD_RU_TEXTS, UK
 
 APP = Path(__file__).resolve().parents[1] / "app"
 
@@ -96,7 +96,7 @@ def test_new_file_gets_the_requested_language(tmp_path, language, texts):
     assert load(path).texts == texts
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["language"] == language
-    assert data["texts"] == DEFAULT_TEXTS  # русские тексты по-прежнему в разделе texts
+    assert "texts" not in data  # встроенные тексты в файл не пишутся
 
 
 def test_existing_file_keeps_its_language(tmp_path):
@@ -122,6 +122,45 @@ def test_own_texts_are_kept_per_language(tmp_path):
     assert again.texts["break_title"] == "My own"
     set_language(again, "ru")
     assert again.texts["break_title"] == "Своё"
+
+
+def test_save_writes_only_the_user_edits(tmp_path):
+    path = write_config(tmp_path, {"texts": {"break_title": "Своё", "no_such_key": "x"}})
+    save(path, load(path))
+    assert json.loads(path.read_text(encoding="utf-8"))["texts"] == {"break_title": "Своё"}  # неизвестный ключ не пишем
+
+
+def test_default_texts_are_not_written(tmp_path):
+    path = tmp_path / "config.json"
+    save(path, Config())
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert not {"texts", "texts_uk", "texts_en"} & set(data)
+    assert load(path).texts == DEFAULT_TEXTS
+
+
+def test_old_full_copy_does_not_hide_new_texts(tmp_path):
+    # Старая версия записала весь раздел texts. В нём прежние строки, которые с тех пор поменялись.
+    old_copy = dict(DEFAULT_TEXTS, **{key: values[0] for key, values in OLD_RU_TEXTS.items()})
+    path = write_config(tmp_path, {"texts": old_copy})
+    cfg = load(path)
+    for key in OLD_RU_TEXTS:
+        assert cfg.texts[key] == DEFAULT_TEXTS[key]
+    save(path, cfg)
+    assert "texts" not in json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_switching_language_keeps_only_the_edits(tmp_path):
+    path = write_config(tmp_path, {"texts": {"break_title": "Своё"}})
+    cfg = load(path)
+    set_language(cfg, "en")
+    save(path, cfg)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["texts"] == {"break_title": "Своё"}
+    assert "texts_en" not in data
+    assert load(path).texts == EN
+    back = load(path)
+    set_language(back, "ru")
+    assert back.texts["break_title"] == "Своё"
 
 
 @pytest.mark.parametrize("data", [{"language": "de"}, {"language": 5}, {"texts_en": []}, {"texts_uk": {"break_title": 1}}])
