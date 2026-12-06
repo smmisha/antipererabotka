@@ -24,6 +24,7 @@ DRIVE_REMOVABLE = 2
 ERROR_ALREADY_EXISTS = 183
 WH_KEYBOARD_LL = 13
 WM_QUIT = 0x0012
+TIME_ZONE_ID_INVALID = 0xFFFFFFFF
 UI_LANGUAGES = {0x19: "ru", 0x22: "uk"}  # основной язык интерфейса Windows; для остальных английский
 WM_SYSCOMMAND = 0x0112
 SC_MONITORPOWER = 0xF170
@@ -78,6 +79,27 @@ class _KBDLLHOOKSTRUCT(ctypes.Structure):
     ]
 
 
+class _SYSTEMTIME(ctypes.Structure):
+    _fields_ = [(name, wintypes.WORD) for name in ("year", "month", "weekday", "day", "hour", "minute", "second", "ms")]
+
+
+class _TIME_ZONE(ctypes.Structure):  # DYNAMIC_TIME_ZONE_INFORMATION
+    _fields_ = [
+        ("Bias", wintypes.LONG),
+        ("StandardName", wintypes.WCHAR * 32),
+        ("StandardDate", _SYSTEMTIME),
+        ("StandardBias", wintypes.LONG),
+        ("DaylightName", wintypes.WCHAR * 32),
+        ("DaylightDate", _SYSTEMTIME),
+        ("DaylightBias", wintypes.LONG),
+        ("TimeZoneKeyName", wintypes.WCHAR * 128),
+        ("DynamicDaylightTimeDisabled", ctypes.c_ubyte),
+    ]
+
+
+kernel32.GetDynamicTimeZoneInformation.restype = wintypes.DWORD
+kernel32.GetDynamicTimeZoneInformation.argtypes = [ctypes.POINTER(_TIME_ZONE)]
+
 SEM_FAILCRITICALERRORS = 0x0001
 SEM_NOOPENFILEERRORBOX = 0x8000
 ES_CONTINUOUS = 0x80000000
@@ -110,6 +132,19 @@ def set_dpi_aware() -> None:
 def ui_language() -> str:
     """Язык интерфейса Windows: ru или uk как есть, любой другой — en."""
     return UI_LANGUAGES.get(kernel32.GetUserDefaultUILanguage() & 0x3FF, "en")
+
+
+def time_zone() -> str:
+    """Выбранный в Windows часовой пояс. Переход на летнее время его не меняет. Пустая строка — узнать не удалось."""
+    info = _TIME_ZONE()
+    if kernel32.GetDynamicTimeZoneInformation(ctypes.byref(info)) == TIME_ZONE_ID_INVALID:
+        return ""
+    return info.TimeZoneKeyName + (" без перехода на летнее время" if info.DynamicDaylightTimeDisabled else "")
+
+
+def refresh_time_zone() -> None:
+    """Python запоминает часовой пояс при запуске (его держит библиотека C). Заставляем прочитать пояс заново."""
+    ctypes.CDLL("ucrtbase")._tzset()
 
 
 def tick_ms() -> int:

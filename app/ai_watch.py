@@ -6,7 +6,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 WINDOW_S = 60.0  # окно, за которое считаем загрузку процессора и объём IO
@@ -128,6 +128,10 @@ class QuietTimer:
 
     def __init__(self, since: datetime) -> None:
         self._since = since
+
+    def shift(self, delta: timedelta) -> None:
+        """Местное время сдвинулось (летнее время, новый пояс): тишина длится столько же настоящих минут."""
+        self._since += delta
 
     def update(self, now: datetime, active: bool) -> float:
         """Секунд тишины к моменту now."""

@@ -37,6 +37,13 @@ def _mmss(seconds: float) -> str:
     return f"{seconds // 60:02d}:{seconds % 60:02d}"
 
 
+def _utc_offset(now: datetime) -> str:
+    """«UTC+2»: по каким часам идёт расписание. Название пояса Windows пишется только в журнал."""
+    minutes = round(now.astimezone().utcoffset().total_seconds() / 60)
+    hours, rest = divmod(abs(minutes), 60)
+    return f"UTC{'+' if minutes >= 0 else '-'}{hours}" + (f":{rest:02d}" if rest else "")
+
+
 class Runtime:
     def __init__(
         self,
@@ -95,10 +102,12 @@ class Runtime:
         self._ai_watch: ai_watch.AiWatch | None = None
         self._ai_next = 0.0  # когда опрашивать процессы ИИ снова (time.monotonic)
         self._ai_last: tuple[bool, tuple[str, ...]] = (False, ())
+        self._zone: str | None = None  # часовой пояс, по которому сейчас идёт расписание
 
     def start(self) -> None:
         now = datetime.now()
         s = self.settings
+        self._zone = winapi.time_zone()
         events = [
             Event("app_start", now, {"test": self.test}),
             Event(
@@ -111,6 +120,7 @@ class Runtime:
                     "code": str(Path(config.__file__).parent),
                     "cwd": str(Path.cwd()),
                     "language": self.cfg.language,
+                    "time_zone": self._zone,
                     "break_interval_min": s.break_interval_min,
                     "unlock_min": s.unlock_min,
                     "usb_unlock_min": s.usb_unlock_min,
@@ -198,6 +208,7 @@ class Runtime:
             pass  # журнал тоже мог сломаться: причина уже записана в error.log
 
     def _step(self) -> None:
+        self._follow_time_zone()
         now = datetime.now()
         self._reload_config(now)
         self._process_actions(now)
@@ -225,6 +236,19 @@ class Runtime:
             self._sleep(now)
         self._sync_ui(now)
         self._persist(now)
+
+    def _follow_time_zone(self) -> None:
+        """Python помнит часовой пояс с запуска. Пояс в Windows сменили — перечитываем, но не посреди ночи:
+        иначе смена пояса снимала бы ночную блокировку. Тогда новый пояс начнёт действовать утром по прежнему."""
+        zone = winapi.time_zone()
+        if not zone or zone == self._zone:
+            return
+        if self._zone:
+            if self.core.in_night(datetime.now()):  # часы пока ещё по прежнему поясу
+                return
+            winapi.refresh_time_zone()
+            self.storage.log([Event("timezone_changed", datetime.now(), {"from": self._zone, "to": zone})])
+        self._zone = zone
 
     def _keep_awake(self) -> None:
         """В режиме «ИИ» Windows сама не засыпает. Экран гасить можно: это не запрещено."""
