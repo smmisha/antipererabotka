@@ -1,4 +1,4 @@
-"""Настройки и тексты интерфейса: config.json со значениями по умолчанию."""
+"""Настройки, язык и свои тексты: config.json со значениями по умолчанию. Тексты языков — в texts.py."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ import os
 import re
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
+
+from .texts import LANGUAGES, RU, TEXTS
 
 APP_DIR = "antipererabotka"
 CONFIG_NAME = "config.json"
@@ -104,70 +106,31 @@ def short_settings() -> Settings:
     )
 
 
-DEFAULT_TEXTS = {
-    "break_title": "Встань, пройдись и выпей воды",
-    "break_wait": "Кнопки появятся через {sec} с",
-    "break_wait_present": "Вы у экрана: таймер стоит. Отойдите, осталось {sec} с",
-    "break_drunk": "Вода выпита",
-    "break_snooze": "Отложить на {minutes} минут",
-    "report_title": "Отчёт перед сном",
-    "report_warning": "В {night} экран заблокируется. Сохрани работу и закрой всё.",
-    "report_ok": "Понятно",
-    "report_left": "До блокировки: {left}",
-    "report_day": "За сегодня",
-    "stat_active": "За компьютером: {hours} ч",
-    "stat_water": "Вода выпита: {n} раз",
-    "stat_snoozed": "Перерывов отложено: {n}",
-    "stat_longest": "Самый длинный отрезок без перерыва: {minutes} мин",
-    "stat_emergency": "Экстренных разблокировок: {n}",
-    "stat_usb": "Разблокировок флешкой: {n}",
-    "stat_bypass": "Обходов: {n}",
-    "stat_restart": "Перезагрузок в блокировке: {n}",
-    "stat_week": "Активные часы за 7 дней",
-    "night_title": "Пора спать. Разблокировка в {morning}",
-    "night_now": "Сейчас {now}",
-    "night_code_label": "Экстренный код",
-    "night_code_hint": "Набери код вручную. Вставка запрещена.",
-    "night_code_button": "Проверить код",
-    "night_code_wrong": "Код не совпал. Набери ещё раз.",
-    "night_wait": "Разблокировка через {left}",
-    "night_code_timer": "Новый код через {left}",
-    "night_limit_usb": "С флешкой на эту ночь разблокировки закончились",
-    "night_limit_emergency": "Без флешки на эту ночь разблокировки закончились",
-    "warn_title": "Скоро блокировка",
-    "warn_countdown": "Блокировка через {left}",
-    "warn_text": "Сохрани работу и закрой всё.",
-    "warn_button": "Понятно",
-    "flash_label": "Код с флешки",
-    "flash_timer": "Новый код через {left}",
-    "flash_missing": "Вставь флешку с ключом, чтобы увидеть код",
-    "tray_break": "До перерыва: {min} мин",
-    "tray_night": "Ночной режим до {morning}",
-    "tray_stats": "Статистика за сегодня",
-    "tray_settings": "Открыть настройки",
-    "tray_failsafe": "Ошибка: блокировка отключена, см. error.log",
-    "ai_checkbox": "Сейчас в фоне работает ИИ",
-    "ai_detected": "ИИ обнаружен: {names}",
-    "ai_not_detected": "ИИ сейчас не обнаружен",
-    "ai_by_night": "Проверка ИИ идёт только ночью",
-    "ai_dark": "ИИ работает. Ты спишь. Блокировка до {morning}",
-    "stat_ai": "Ночью работал ИИ: {n} мин",
-    "first_run_title": "Антипереработка",
-    "first_run": (
-        "Перерыв на воду каждые {interval} мин активной работы.\n"
-        "Отчёт в {report}, блокировка в {night}, утро в {morning}.\n\n"
-        "USB-ключ создаётся командой:\n"
-        "python -m app --make-usb-key E:"
-    ),
-    "test_banner": "ТЕСТ",
-}
+DEFAULT_TEXTS = RU
 
 
 @dataclass
 class Config:
     settings: Settings = field(default_factory=Settings)
-    texts: dict = field(default_factory=lambda: dict(DEFAULT_TEXTS))
+    texts: dict = field(default_factory=lambda: dict(DEFAULT_TEXTS))  # действующие тексты выбранного языка
     usb_key_sha256: str = ""
+    language: str = "ru"
+    own_texts: dict = field(default_factory=dict)  # разделы texts, texts_uk, texts_en из файла: свои тексты по языкам
+
+
+def text_section(language: str) -> str:
+    """Раздел своих текстов в config.json. «texts» — русские: так было до появления других языков."""
+    return "texts" if language == "ru" else f"texts_{language}"
+
+
+def set_language(cfg: Config, language: str) -> None:
+    if language not in TEXTS:
+        raise ConfigError(f"language: {', '.join(TEXTS)}, получено {language!r}")
+    if language != cfg.language:
+        if cfg.language == "ru":
+            cfg.own_texts["texts"] = cfg.texts  # свои русские тексты не теряем
+        cfg.language = language
+        cfg.texts = _check_texts(cfg.own_texts.get(text_section(language), {}), language)
 
 
 def data_dir(test_mode: bool = False) -> Path:
@@ -223,15 +186,24 @@ def _check_settings(section) -> dict:
     return values
 
 
-def _check_texts(section) -> dict:
+def validate(s: Settings) -> Settings:
+    """Проверяет настройки по тем же правилам, что и config.json."""
+    values = {k: v for k, v in asdict(s).items() if k != "test_mode"}
+    values["ai_processes"] = list(values["ai_processes"])
+    _check_settings(values)
+    return s
+
+
+def _check_texts(section, language: str) -> dict:
+    name = text_section(language)
     if not isinstance(section, dict):
-        raise ConfigError("texts должен быть объектом")
-    texts = dict(DEFAULT_TEXTS)
+        raise ConfigError(f"{name} должен быть объектом")
+    texts = dict(TEXTS[language])
     for key, value in section.items():
-        if key not in DEFAULT_TEXTS:
+        if key not in texts:
             continue  # неизвестные ключи игнорируем
         if not isinstance(value, str):
-            raise ConfigError(f"текст {key} должен быть строкой")
+            raise ConfigError(f"{name}: текст {key} должен быть строкой")
         texts[key] = value
     return texts
 
@@ -242,29 +214,40 @@ def load(path: Path) -> Config:
     if not isinstance(raw, dict):
         raise ConfigError("корень файла должен быть объектом")
     values = _check_settings(raw.get("settings", {}))
-    texts = _check_texts(raw.get("texts", {}))
+    language = raw.get("language", "ru")
+    if not isinstance(language, str) or language not in TEXTS:
+        raise ConfigError(f"language: {', '.join(TEXTS)}, получено {language!r}")
+    own = {text_section(lang): raw[text_section(lang)] for lang in TEXTS if text_section(lang) in raw}
+    checked = {lang: _check_texts(own.get(text_section(lang), {}), lang) for lang in TEXTS}
     usb = raw.get("usb_key_sha256", "")
     if not isinstance(usb, str):
         raise ConfigError("usb_key_sha256 должен быть строкой")
-    return Config(Settings(**values), texts, usb)
+    return Config(Settings(**values), checked[language], usb, language, own)
 
 
 def save(path: Path, cfg: Config) -> None:
     settings = {k: v for k, v in asdict(cfg.settings).items() if k != "test_mode"}
-    data = {"settings": settings, "texts": cfg.texts, "usb_key_sha256": cfg.usb_key_sha256}
+    sections = {"texts": dict(DEFAULT_TEXTS), **cfg.own_texts}  # русские тексты пишем целиком: их удобно менять в файле
+    if cfg.language == "ru":
+        sections["texts"] = cfg.texts
+    data = {"settings": settings, "language": cfg.language, **sections, "usb_key_sha256": cfg.usb_key_sha256}
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(path)
 
 
-def load_for_start(path: Path) -> tuple[Config, str | None]:
-    """Для запуска. Нет файла: создаём со значениями по умолчанию. Неверный файл не трогаем, работаем на значениях по умолчанию."""
+def load_for_start(path: Path, language: str = "ru") -> tuple[Config, str | None]:
+    """Для запуска. Нет файла: создаём со значениями по умолчанию на языке language (язык Windows).
+    Неверный файл не трогаем, работаем на значениях по умолчанию."""
     if not path.exists():
         cfg = Config()
+        set_language(cfg, language)
         save(path, cfg)
         return cfg, None
     try:
         return load(path), None
     except (OSError, ValueError) as exc:
-        return Config(), f"config.json: {exc}"
+        fallback = Config()
+        set_language(fallback, language)
+        return fallback, f"config.json: {exc}"

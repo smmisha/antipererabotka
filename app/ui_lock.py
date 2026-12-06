@@ -24,7 +24,6 @@ TITLE_FONT = ("Segoe UI", 36, "bold")
 TEXT_FONT = ("Segoe UI", 18)
 SMALL_FONT = ("Segoe UI", 13)
 CODE_FONT = ("Consolas", 24, "bold")
-BRAND = "Антипереработка"
 
 
 class LockScreen:

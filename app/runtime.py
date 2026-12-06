@@ -71,9 +71,9 @@ class Runtime:
         self.warn = WarningWindow(root, on_close=self.warning_closed)
         self.presence = presence.Presence()
         self.tray = Tray(
-            title="Антипереработка",
-            stats_label=cfg.texts["tray_stats"],
-            settings_label=cfg.texts["tray_settings"],
+            title=cfg.texts["app_name"],
+            stats_label=lambda: self.cfg.texts["tray_stats"],
+            settings_label=lambda: self.cfg.texts["tray_settings"],
             on_stats=lambda: self.actions.put("stats"),
             on_settings=lambda: self.actions.put("settings"),
         )
@@ -110,6 +110,7 @@ class Runtime:
                     "config_error": self._config_error,
                     "code": str(Path(config.__file__).parent),
                     "cwd": str(Path.cwd()),
+                    "language": self.cfg.language,
                     "break_interval_min": s.break_interval_min,
                     "unlock_min": s.unlock_min,
                     "usb_unlock_min": s.usb_unlock_min,
@@ -399,7 +400,12 @@ class Runtime:
             self._log_error_text(f"config.json: {exc}")
             return
         self._cfg_mtime = mtime
+        texts_changed = fresh.texts != self.cfg.texts
         self.cfg = fresh
+        if texts_changed:  # язык или свои тексты: меню трея и открытые окна строим заново
+            self.tray.refresh_menu()
+            self.report.hide()
+            self.warn.hide()
         if not self.test:
             self.core.request_settings(fresh.settings, now)
 
@@ -496,8 +502,9 @@ class Runtime:
             if left > 0:
                 countdown = t["report_left"].format(left=_mmss(left))
         return {
+            "brand": t["app_name"],
             "title": t["report_title"],
-            "date": f"{t['report_day']}: {day:%d.%m.%Y}",
+            "date": f"{t['report_day']}: {day.strftime(t['date_format'])}",
             "warning": warning,
             "lines": [
                 t["stat_active"].format(hours=summary.active_h),
@@ -511,7 +518,8 @@ class Runtime:
                 t["stat_ai"].format(n=summary.ai_min),
             ],
             "week_title": t["stat_week"],
-            "week": [(d.strftime("%d.%m"), hours) for d, hours in week],
+            "week": [(d.strftime(t["week_date_format"]), hours) for d, hours in week],
+            "hours": t["hours"],
             "countdown": countdown,
             "ai": self._ai_view(now) if core.s.ai_mode_enabled else None,
             "button": t["report_ok"],
@@ -528,7 +536,7 @@ class Runtime:
                 "note": t["ai_by_night"],
             }
         active, names = self._ai_last
-        note = t["ai_detected"].format(names=ai_watch.ai_titles(names)) if active else t["ai_not_detected"]
+        note = t["ai_detected"].format(names=ai_watch.ai_titles(names, t["ai_console_agent"])) if active else t["ai_not_detected"]
         return {
             "checkbox": t["ai_checkbox"],
             "checked": self.core.ai_request,

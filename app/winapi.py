@@ -24,6 +24,7 @@ DRIVE_REMOVABLE = 2
 ERROR_ALREADY_EXISTS = 183
 WH_KEYBOARD_LL = 13
 WM_QUIT = 0x0012
+UI_LANGUAGES = {0x19: "ru", 0x22: "uk"}  # основной язык интерфейса Windows; для остальных английский
 WM_SYSCOMMAND = 0x0112
 SC_MONITORPOWER = 0xF170
 HWND_BROADCAST = 0xFFFF
@@ -49,6 +50,7 @@ kernel32.GetDriveTypeW.restype = wintypes.UINT
 kernel32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
 kernel32.SetThreadExecutionState.restype = wintypes.DWORD
 kernel32.SetThreadExecutionState.argtypes = [wintypes.DWORD]
+kernel32.GetUserDefaultUILanguage.restype = wintypes.WORD
 user32.GetAsyncKeyState.restype = ctypes.c_short
 user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
 user32.SetWindowsHookExW.restype = wintypes.HANDLE
@@ -103,6 +105,11 @@ def set_dpi_aware() -> None:
         shcore.SetProcessDpiAwareness(2)
     except (OSError, AttributeError):
         user32.SetProcessDPIAware()
+
+
+def ui_language() -> str:
+    """Язык интерфейса Windows: ru или uk как есть, любой другой — en."""
+    return UI_LANGUAGES.get(kernel32.GetUserDefaultUILanguage() & 0x3FF, "en")
 
 
 def tick_ms() -> int:
