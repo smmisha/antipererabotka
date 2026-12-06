@@ -13,6 +13,15 @@
 .PARAMETER CertThumbprint
     Отпечаток сертификата подписи из Cert:\CurrentUser\My. Издатель пакета берётся из него. Без параметра пакет не подписан.
 
+.PARAMETER IdentityName
+    Identity Name из Partner Center, раздел «Идентификация продукта». По умолчанию antipererabotka: для проверки на своём компьютере этого достаточно.
+
+.PARAMETER Publisher
+    Издатель в виде CN=... Для Store — значение «Издатель» из Partner Center. Не используется, если задан -CertThumbprint.
+
+.PARAMETER PublisherDisplayName
+    Отображаемое имя издателя из Partner Center.
+
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\packaging\build_msix.ps1
 #>
@@ -20,10 +29,16 @@
 param(
     [ValidatePattern('^\d+\.\d+\.\d+\.\d+$')]
     [string]$Version = '1.0.0.0',
-    [string]$CertThumbprint
+    [string]$CertThumbprint,
+    [string]$IdentityName = 'antipererabotka',
+    [string]$Publisher = "CN=antipererabotka",
+    [string]$PublisherDisplayName = 'antipererabotka'
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Version -notmatch '\.0$') {
+    Write-Warning "Для Microsoft Store четвёртая часть версии должна быть 0, а получилось $Version."
+}
 $ProjectDir = Split-Path -Parent $PSScriptRoot
 $Python = Join-Path $ProjectDir '.venv\Scripts\python.exe'
 if (-not (Test-Path -LiteralPath $Python)) {
@@ -35,12 +50,12 @@ if (-not $MakeAppx) {
     throw 'Не найден makeappx.exe из Windows SDK.'
 }
 
-$Publisher = 'CN=antipererabotka'
+# С -CertThumbprint издатель берётся из сертификата, иначе из -Publisher.
 if ($CertThumbprint) {
     $Publisher = (Get-Item -LiteralPath "Cert:\CurrentUser\My\$CertThumbprint").Subject
 }
 
-& $Python (Join-Path $PSScriptRoot 'build_layout.py') --version $Version --publisher $Publisher
+& $Python (Join-Path $PSScriptRoot 'build_layout.py') --version $Version --publisher $Publisher --name $IdentityName --publisher-display $PublisherDisplayName
 if ($LASTEXITCODE -ne 0) { throw 'Папку пакета собрать не удалось.' }
 
 $Layout = Join-Path $ProjectDir 'build\msix\layout'
