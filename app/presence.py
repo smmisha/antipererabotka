@@ -15,11 +15,34 @@ import cv2
 CAMERA_INDEXES = (0, 1, 2)
 STALE_S = 3.0  # кадров дольше этого не было: присутствие неизвестно
 FRAME_PAUSE_S = 0.2  # около пяти кадров в секунду достаточно, камера и процессор меньше нагружаются
+CASCADE_NAME = "haarcascade_frontalface_default.xml"
 
-_CASCADE = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+
+def _load_cascade(path: str) -> cv2.CascadeClassifier | None:
+    """Классификатор лиц или None. OpenCV открывает файл ANSI-путём: с кириллицей в пути классификатор пустой,
+    поэтому XML читаем Python-ом (он открывает пути в Unicode) и отдаём OpenCV текстом из памяти."""
+    cascade = cv2.CascadeClassifier()
+    try:
+        with open(path, encoding="utf-8") as fh:
+            storage = cv2.FileStorage(fh.read(), cv2.FILE_STORAGE_READ | cv2.FILE_STORAGE_MEMORY)
+        try:
+            cascade.read(storage.getFirstTopLevelNode())
+        finally:
+            storage.release()
+    except (OSError, ValueError, cv2.error):
+        try:
+            cascade = cv2.CascadeClassifier(path)  # запасной путь: на обычном пути OpenCV откроет файл сам
+        except cv2.error:
+            return None
+    return None if cascade.empty() else cascade
+
+
+_CASCADE = _load_cascade(cv2.data.haarcascades + CASCADE_NAME)  # None: классификатор не загрузился, приложение запускается
 
 
 def _open_camera() -> cv2.VideoCapture | None:
+    if _CASCADE is None:
+        return None  # без классификатора лица не найти: камеру не включаем, присутствие остаётся неизвестным
     for index in CAMERA_INDEXES:
         cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
         if cap.isOpened():

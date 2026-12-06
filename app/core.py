@@ -558,6 +558,12 @@ class Core:
         if accepted_at is not None:
             self.wait_until = accepted_at + timedelta(minutes=self.s.emergency_wait_min)
 
+    def restore_unlock(self, start: datetime, method: str, now: datetime) -> None:
+        """Разблокировка, которая ещё идёт после перезапуска, продолжается до своего конца. Окно берём из журнала, новое событие не пишем."""
+        minutes = self.s.usb_unlock_min if method == "usb_code" else self.s.unlock_min
+        if start + timedelta(minutes=minutes) > now:
+            self._begin_unlock(start, method, minutes)
+
     def dismiss_warning(self) -> None:
         self._warning_on = False
 

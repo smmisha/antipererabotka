@@ -157,12 +157,15 @@ class Runtime:
         return boot_at > beat_at.timestamp() + 60
 
     def _restore_night(self, now: datetime) -> None:
-        """Попытки ночи берём из журнала: перезапуск не должен давать новые. Разблокировки до появления событий принятия тоже считаем."""
+        """Попытки ночи и идущая разблокировка берём из журнала: перезапуск не должен давать новые попытки или отменять открытый экран. Разблокировки до появления событий принятия тоже считаем."""
         night = self.core.night(now)
         flash = emergency = 0
         accepted_at = None
+        last_unlock = None  # (начало, способ) последней разблокировки ночи: её окно могло ещё не кончиться
         for at, kind, payload in self.storage.events_since(NIGHT_CODE_KINDS, night.report):
             method = payload.get("method")
+            if kind == "unlock":
+                last_unlock = (at, method)
             if kind == "emergency_accepted":
                 emergency += 1
                 accepted_at = at
@@ -174,6 +177,8 @@ class Runtime:
                     emergency += 1
                 accepted_at = None
         self.core.restore_night(night.report, flash, emergency, accepted_at)
+        if last_unlock is not None and accepted_at is None:  # код после разблокировки не принимали: её окно могло ещё идти
+            self.core.restore_unlock(last_unlock[0], last_unlock[1], now)
 
     def shutdown(self) -> None:
         now = datetime.now()

@@ -2,12 +2,13 @@
 
 import tkinter as tk
 from datetime import date
+from tkinter import ttk
 
 import pytest
 
 from app import ai_watch
 from app.texts import TEXTS
-from app.ui_lock import CODE_BG
+from app.ui_lock import BG, CODE_BG
 from app.ui_report import ReportWindow
 
 AI_NAMES = ("Code.exe", "claude.exe", "codex.exe", "node.exe", "python.exe")
@@ -107,6 +108,13 @@ def test_ai_checkbox_box_is_dark(open_report):
     """Windows заливает квадратик цветом selectcolor и без галочки: на синем он выглядел отмеченным."""
     rw = open_report(SCALES[1])
     assert str(rw._ai_check.cget("selectcolor")) == CODE_BG
+
+
+def test_scrollbar_uses_the_window_colours(open_report):
+    """Классическая полоса Windows светлая; здесь её цвета берутся из палитры окна."""
+    rw = open_report(SCALES[1])
+    scroll = first(rw.win, ttk.Scrollbar)
+    assert ttk.Style(rw.win).lookup(str(scroll.cget("style")), "troughcolor") == BG
 
 
 def test_window_keeps_its_height_when_ai_note_changes(root, open_report):
