@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 import argparse
-import os
-import re
 import tkinter as tk
 from datetime import datetime
 from tkinter import messagebox
 
-from . import ai_watch, config, winapi
-from .core import key_hash, new_usb_secret, usb_key_allowed
+from . import ai_watch, config, usbkey, winapi
 from .runtime import Runtime
 from .storage import Storage
 
@@ -19,33 +16,11 @@ MUTEX_TEST = "Local\\antipererabotka-test"
 
 
 def make_usb_key(target: str, test: bool) -> int:
+    """Команда из PowerShell. То же самое делает кнопка в окне настроек."""
     cfg_path = config.data_dir(test) / config.CONFIG_NAME
-    cfg, config_error = config.load_for_start(cfg_path)
-    if config_error:
-        print(f"{config_error}\nИсправь файл или удали его, потом повтори.")
-        return 1
-    settings = config.short_settings() if test else cfg.settings
-    if not usb_key_allowed(datetime.now(), settings):
-        print("Ключ нельзя создать с 01:45 до 08:00. Сделай его днём.")
-        return 1
-    drive = re.fullmatch(r"([A-Za-z]):\\?", target)
-    if drive:
-        root = f"{drive.group(1).upper()}:\\"
-        if root not in winapi.removable_roots([]):
-            print(f"{root} — не съёмный диск. Вставь флешку и укажи её букву.")
-            return 1
-    elif test and os.path.isdir(target):
-        root = os.path.join(target, "")
-    else:
-        print("Укажи букву флешки, например E:")
-        return 1
-    secret = new_usb_secret()
-    winapi.write_key(root, secret)
-    cfg.usb_key_sha256 = key_hash(secret)
-    config.save(cfg_path, cfg)
-    print(f"Ключ записан: {root}{winapi.KEY_FILE}. Старый ключ больше не работает.")
-    print("Флешку с ключом храни отдельно от ноутбука.")
-    return 0
+    done, message = usbkey.create(target, cfg_path, datetime.now(), test, language=winapi.ui_language())
+    print(message)
+    return 0 if done else 1
 
 
 def watch_ai() -> int:
