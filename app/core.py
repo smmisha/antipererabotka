@@ -23,6 +23,9 @@ TEST_NIGHT_MIN = (3.0, 3.5, 4.0, 6.0)  # тест: отчёт, напомина�
 TEST_AI_CAP_MIN = 8.0  # тест: режим «ИИ» заканчивается не позже этого (минуты от старта)
 FINAL_WARNING_S = 60.0  # за столько секунд до блокировки окно отчёта показывается снова
 LOCK_STATES = ("break", "night")
+OFFSET_STEP_S = 900.0  # смещения местного времени от UTC кратны 15 минутам
+# Сроки в местном времени: при сдвиге местного времени их переносим, чтобы длились столько же настоящих минут.
+LOCAL_TIMERS = ("break_since", "snooze_until", "_postponed_since", "lock_since", "unlock_from", "unlock_until", "wait_until")
 
 
 @dataclass(frozen=True)
@@ -159,7 +162,7 @@ class Core:
         self._report_for: datetime | None = None
         self._reminder_for: datetime | None = None
         self._pending: tuple[Settings, datetime] | None = None
-        self._last: tuple[int, float] | None = None
+        self._last: tuple[int, float, datetime] | None = None
         self._unflushed_s = 0.0
         self._events: list[Event] = []
         self.ai_request = False  # галочка «Сейчас в фоне работает ИИ», живёт одну ночь
@@ -286,12 +289,13 @@ class Core:
 
     def _check_time(self, now: datetime, ticks_ms: int, wall: float, in_night: bool, ev: list[Event]) -> tuple[float, bool]:
         if self._last is None:
-            self._last = (ticks_ms, wall)
+            self._last = (ticks_ms, wall, now)
             return 0.0, False
-        last_ticks, last_wall = self._last
-        self._last = (ticks_ms, wall)
+        last_ticks, last_wall, last_now = self._last
+        self._last = (ticks_ms, wall, now)
         d_ticks = (ticks_ms - last_ticks) / 1000
         d_wall = wall - last_wall
+        self._follow_local_shift((now - last_now).total_seconds() - d_wall)
         dt = min(max(d_ticks, 0.0), MAX_STEP_S)
         if abs(d_wall - d_ticks) > CLOCK_TOLERANCE_S:
             ev.append(Event("clock_change", now, {"delta_s": round(d_wall - d_ticks)}))
@@ -299,6 +303,19 @@ class Core:
                 ev.append(Event("bypass", now, {"reason": "clock"}))
             return dt, False
         return dt, d_wall > RESUME_GAP_S
+
+    def _follow_local_shift(self, shift_s: float) -> None:
+        """Местное время сдвинулось относительно UTC: переход на летнее или зимнее время или новый часовой пояс."""
+        step = round(shift_s / OFFSET_STEP_S) * OFFSET_STEP_S
+        if not step or abs(shift_s - step) > RESUME_GAP_S:
+            return
+        delta = timedelta(seconds=step)
+        for name in LOCAL_TIMERS:
+            value = getattr(self, name)
+            if value is not None:
+                setattr(self, name, value + delta)
+        if self._quiet is not None:
+            self._quiet.shift(delta)
 
     def _night_tick(self, now: datetime, resumed: bool, wall: float, ev: list[Event]) -> None:
         night = self.night(now)
