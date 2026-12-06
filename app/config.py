@@ -8,7 +8,7 @@ import re
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
-from .texts import LANGUAGES, RU, TEXTS
+from .texts import LANGUAGES, OLD_RU_TEXTS, RU, TEXTS
 
 APP_DIR = "antipererabotka"
 CONFIG_NAME = "config.json"
@@ -208,6 +208,18 @@ def _check_texts(section, language: str) -> dict:
     return texts
 
 
+def _own_edits(section, language: str) -> dict:
+    """Своя правка: строка, которая отличается и от встроенной, и от прежних (их раньше писал config.json). Остальное, включая неизвестные ключи, не пишется."""
+    _check_texts(section, language)  # сначала проверка: неверный раздел даёт ConfigError
+    defaults = TEXTS[language]
+    old = OLD_RU_TEXTS if language == "ru" else {}
+    return {
+        key: value
+        for key, value in section.items()
+        if key in defaults and value != defaults[key] and value not in old.get(key, ())
+    }
+
+
 def load(path: Path) -> Config:
     """Читает config.json и проверяет значения. Неверный файл даёт ConfigError, и ничего не применяется."""
     raw = json.loads(path.read_text(encoding="utf-8"))
@@ -217,7 +229,7 @@ def load(path: Path) -> Config:
     language = raw.get("language", "ru")
     if not isinstance(language, str) or language not in TEXTS:
         raise ConfigError(f"language: {', '.join(TEXTS)}, получено {language!r}")
-    own = {text_section(lang): raw[text_section(lang)] for lang in TEXTS if text_section(lang) in raw}
+    own = {text_section(lang): _own_edits(raw[text_section(lang)], lang) for lang in TEXTS if text_section(lang) in raw}
     checked = {lang: _check_texts(own.get(text_section(lang), {}), lang) for lang in TEXTS}
     usb = raw.get("usb_key_sha256", "")
     if not isinstance(usb, str):
@@ -227,9 +239,11 @@ def load(path: Path) -> Config:
 
 def save(path: Path, cfg: Config) -> None:
     settings = {k: v for k, v in asdict(cfg.settings).items() if k != "test_mode"}
-    sections = {"texts": dict(DEFAULT_TEXTS), **cfg.own_texts}  # русские тексты пишем целиком: их удобно менять в файле
-    if cfg.language == "ru":
-        sections["texts"] = cfg.texts
+    sections = {}
+    for lang in TEXTS:  # пустой раздел не пишем: без него тексты берутся из texts.py
+        edits = _own_edits(cfg.own_texts.get(text_section(lang), {}), lang)
+        if edits:
+            sections[text_section(lang)] = edits
     data = {"settings": settings, "language": cfg.language, **sections, "usb_key_sha256": cfg.usb_key_sha256}
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
