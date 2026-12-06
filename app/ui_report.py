@@ -71,7 +71,7 @@ class ReportWindow:
             bg=BG,
             activeforeground=FG,
             activebackground=BG,
-            selectcolor=ACCENT,
+            selectcolor=CODE_BG,  # цвет самого квадратика: на ACCENT он и без галочки выглядел отмеченным
             disabledforeground=MUTED,
             highlightthickness=0,
             state="normal" if ai["enabled"] else "disabled",

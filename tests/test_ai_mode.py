@@ -91,7 +91,7 @@ def test_ai_without_a_request_changes_nothing():
 # Тест 6. ai_cap_time
 
 def test_cap_ends_the_mode_even_while_ai_works():
-    core = night_start()
+    core = Core(replace(NORMAL, ai_cap_time="04:00"), datetime(2026, 10, 26, 1, 50))
     clock = Clock(core, datetime(2026, 10, 26, 1, 50), ai=True)
     core.set_ai_request(True, clock.now)
     clock.run(10 * 60 + 1)  # 02:00:01: режим идёт
@@ -271,7 +271,23 @@ def test_test_profile_mode_ends_with_the_morning():
     assert not core.ai_mode and not core.lock_visible
 
 
-def test_night_cap_is_at_ai_cap_time():
+def test_night_cap_is_the_morning_by_default():
     core = Core(NORMAL, datetime(2026, 10, 26, 1, 50))
-    assert core.night(datetime(2026, 10, 26, 1, 50)).cap == datetime(2026, 10, 26, 4, 0)
+    assert core.night(datetime(2026, 10, 26, 1, 50)).cap == datetime(2026, 10, 26, 8, 0)
     assert core.heartbeat_state() == "ok"
+
+
+def test_night_cap_can_be_earlier_than_morning():
+    core = Core(replace(NORMAL, ai_cap_time="04:00"), datetime(2026, 10, 26, 1, 50))
+    assert core.night(datetime(2026, 10, 26, 1, 50)).cap == datetime(2026, 10, 26, 4, 0)
+
+
+def test_ai_mode_by_default_runs_past_0400_and_ends_at_morning_without_sleep():
+    core = night_start()
+    clock = Clock(core, datetime(2026, 10, 26, 1, 50), ai=True)
+    core.set_ai_request(True, clock.now)
+    clock.run(6 * 3600 + 9 * 60 + 59)  # 07:59:59, ИИ работает всё время
+    assert core.ai_mode and core.lock_visible and not core.take_sleep()
+    events = clock.run(1)  # 08:00:00: утро
+    assert [e.payload for e in of(events, "ai_mode_end")] == [{"reason": "morning"}]
+    assert not core.ai_mode and not core.take_sleep()
