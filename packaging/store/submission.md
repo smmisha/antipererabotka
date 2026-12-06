@@ -23,7 +23,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_msix.ps1 -
 ## 2. Что проверено и что нет
 
 Проверено на этой машине:
-- Сборка папки пакета и MSIX прошла без ошибок, код выхода 0. Пакет пересобран после смены MinVersion: в манифесте пакета `MinVersion="10.0.22000.0"`, пакет 82 МБ, без подписи.
+- Сборка папки пакета и MSIX прошла без ошибок (повторно после смены MinVersion). В манифесте пакета `MinVersion="10.0.19045.0"`, пакет 82 МБ, без подписи.
 - Тесты проекта: `pytest`, 303 passed, как до изменений. Временная папка вне репозитория.
 - Манифест: Identity, Publisher, PublisherDisplayName, Version, TargetDeviceFamily, языки ru-RU, uk-UA, en-US, объявленные возможности (раздел 5).
 - Регистрация пакета в режиме разработчика и запуск через псевдоним `antipererabotka`: процесс стартует, `error.log` в тестовом профиле не появился.
@@ -49,7 +49,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_msix.ps1 -
 4. **Сон через 10 минут после ночной блокировки.** Заметное поведение, в листинге оно описано прямо. Сохранять ли его, решай ты.
 5. **Веб-камера включена по умолчанию** (`break_presence = True`). Если сделать выключенной, упростятся анкета и политика, но функция по умолчанию будет менее заметной.
 6. **Журнал растёт без очистки.** Автоудаления нет. Лимит — доработка кода, в этой задаче не делалась.
-7. **Минимальная версия.** Указана Windows 11 (MinVersion 10.0.22000.0), как в README. Проверено только на Windows 11 (сборка 10.0.26300). Windows 10 не заявлено.
+7. **Минимальная версия.** Windows 10 версии 22H2 (MinVersion 10.0.19045.0). На более старых сборках пакет не установится. Проверено только на Windows 11 (сборка 10.0.26300). Windows 10 22H2 на тестовой машине не проверяли: перед отправкой поставить пакет и запустить на этой версии.
 
 ## 4. Заметки для сертификации (English, вставить в поле Partner Center)
 
@@ -90,7 +90,7 @@ Contact for questions: [email].
 | `runFullTrust` (rescap) | Настольное приложение на Python (tkinter), упакованное через Desktop Bridge | Ограниченная возможность: обоснование есть в заметках |
 | `unvirtualizedResources` (rescap) | Данные в обычной папке `%LOCALAPPDATA%\antipererabotka`, общей с обычной версией | Ограниченная возможность, см. раздел 3, пункт 2 |
 | `DeviceCapability webcam` | Проверка присутствия на экране перерыва, по умолчанию включена, выключается в настройках | Вручную проверить, что камера работает в пакете и появляется в Параметрах |
-| `desktop6:FileSystemWriteVirtualization` = disabled | Запись идёт в обычную папку, а не в виртуальную | Связано с `unvirtualizedResources` |
+| `desktop6:FileSystemWriteVirtualization` = disabled | Запись идёт в обычную папку, а не в виртуальную | Связано с `unvirtualizedResources`. Минимум сборки 1903 (18362), MinVersion 19045 это покрывает |
 | `desktop:StartupTask` с `Enabled="true"` | Запуск при входе в Windows | Раздел 3, пункт 1 |
 | `uap5:AppExecutionAlias` `antipererabotka.exe` | Команда из PowerShell (`antipererabotka --test`), задача Планировщика при установке через `install.ps1 -Msix` | Для Store-версии нужна только для тестирования |
 | `uap5:AppExecutionAlias` `antipererabotka-cli.exe` | Команды из PowerShell, например создание USB-ключа | Отдельное приложение `Cli` с `AppListEntry="none"` |
