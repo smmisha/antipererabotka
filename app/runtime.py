@@ -2,23 +2,25 @@
 
 from __future__ import annotations
 
+import copy
 import math
 import queue
-import subprocess
+import shutil
 import time
 import tkinter as tk
 import traceback
 from datetime import datetime
 from pathlib import Path
 
-from . import ai_watch, config, presence, report, winapi
+from . import ai_watch, config, presence, report, settings_form, usbkey, winapi
 from .config import Config, Settings
-from .core import Core, Event, bypass_event, flash_code as make_flash_code, flash_window, key_matches, restored_active
+from .core import Core, Event, bypass_event, flash_code as make_flash_code, flash_window, key_matches, restored_active, usb_key_allowed
 from .failsafe import ErrorThrottle, FailCounter
 from .storage import Storage
 from .tray import Tray
 from .ui_lock import LockScreen
 from .ui_report import ReportWindow, WarningWindow
+from .ui_settings import SettingsWindow
 
 TICK_MS = 1000
 BEAT_S = 10.0
@@ -76,6 +78,7 @@ class Runtime:
         )
         self.report = ReportWindow(root, on_close=self.report_closed, on_ai=self.ai_request)
         self.warn = WarningWindow(root, on_close=self.warning_closed)
+        self.settings_ui = SettingsWindow(root, view=self._settings_view, on_save=self.save_settings, on_key=self.make_key)
         self.presence = presence.Presence()
         self.tray = Tray(
             title=cfg.texts["app_name"],
@@ -284,6 +287,19 @@ class Runtime:
         if appeared:
             self._pause_media(now)  # блокировка уже на экране и с перехватом клавиш: теперь музыка и видео
         self._sync_presence(kind)
+        self._sync_settings(kind, now)
+
+    def _sync_settings(self, kind: str | None, now: datetime) -> None:
+        """Под блокировкой настроек нет. Ошибка окна настроек не должна копиться в аварийный режим и снимать блокировки:
+        пишем её в error.log и закрываем окно."""
+        try:
+            if kind is not None:
+                self.settings_ui.close()
+            else:
+                self.settings_ui.refresh(lambda: self._settings_status(now))
+        except Exception:
+            self._record_error()
+            self.settings_ui.close()
 
     def _sync_presence(self, kind: str | None) -> None:
         """Камера только на экране перерыва. Включается после паузы медиа и гаснет, как только перерыв ушёл."""
@@ -340,7 +356,100 @@ class Runtime:
             if action == "stats":
                 self.core.open_report()
             elif action == "settings":
-                subprocess.Popen(["notepad.exe", str(self.cfg_path)])
+                self.open_settings()
+
+    # Настройки
+
+    def open_settings(self) -> None:
+        if self.core.break_visible or self.core.lock_visible:
+            return
+        try:
+            self.settings_ui.open()
+        except Exception:
+            self._record_error()
+            self.settings_ui.close()
+
+    def save_settings(self, edits: dict, language: str, replace_broken: bool) -> tuple[bool, str, bool]:
+        """Кнопка «Сохранить»: (сохранено, сообщение, файл повреждён и ждёт согласия на замену).
+        Расписание и лимиты, как и при правке файла руками, вступают в силу утром."""
+        t = self.cfg.texts
+        try:
+            broken = None
+            try:
+                cfg = config.load(self.cfg_path) if self.cfg_path.exists() else copy.deepcopy(self.cfg)
+            except ValueError as exc:
+                if not replace_broken:
+                    return False, t["settings_file_broken"].format(error=exc), True
+                broken = exc
+                cfg = copy.deepcopy(self.cfg)  # последние рабочие настройки, вместе с отпечатком ключа
+            cfg.settings = settings_form.apply_form(edits, cfg.settings)
+            config.set_language(cfg, language)
+            if broken is not None:
+                shutil.copyfile(self.cfg_path, self.cfg_path.with_name(config.CONFIG_NAME + ".bak"))
+            config.save(self.cfg_path, cfg)
+        except settings_form.FormError as exc:
+            params = {name: t[value] if name == "field" else value for name, value in exc.params.items()}
+            return False, t[exc.key].format(**params), False
+        except Exception as exc:  # файл занят, диск полон и подобное: говорим в окне и пишем в error.log
+            self._record_error()
+            return False, t["settings_save_failed"].format(error=exc), False
+        now = datetime.now()
+        self._reload_now(now)
+        self.storage.log([Event("settings_saved", now, {"changed": sorted(edits), "language": language})])
+        t = self.cfg.texts
+        if self.core.pending_settings is not None:
+            return True, t["settings_saved_later"].format(morning=self.core.s.morning_time), False
+        return True, t["settings_saved"], False
+
+    def make_key(self, drive: str) -> tuple[bool, str]:
+        """Кнопка «Записать ключ на флешку». Можно ли сейчас, решают действующие настройки, а не отложенные до утра."""
+        now = datetime.now()
+        try:
+            done, message = usbkey.create(drive, self.cfg_path, now, self.test, active=self.core.s, language=self.cfg.language)
+        except Exception as exc:
+            self._record_error()
+            return False, self.cfg.texts["usb_write_failed"].format(error=exc)
+        if done:
+            self._reload_now(now)
+            self._flash_root = self.flash_secret = None  # прежний секрет больше не подходит
+            self.storage.log([Event("usb_key_created", now)])
+        return done, message
+
+    def _settings_view(self) -> dict:
+        """Окно настроек показывает то, что в файле: он может отличаться от действующего до утра."""
+        try:
+            cfg = config.load(self.cfg_path) if self.cfg_path.exists() else self.cfg
+            broken = ""
+        except (OSError, ValueError) as exc:
+            cfg, broken = self.cfg, str(exc)
+        t = cfg.texts
+        return {
+            "texts": t,
+            "language": cfg.language,
+            "values": settings_form.form_values(cfg.settings),
+            "defaults": settings_form.form_values(Settings()),
+            "broken": t["settings_file_broken"].format(error=broken) if broken else "",
+            "banner": self._banner(),
+            "status": self._settings_status(datetime.now()),
+        }
+
+    def _settings_status(self, now: datetime) -> dict:
+        t = self.cfg.texts
+        s = self.core.s
+        drives = []
+        for root in sorted(self._roots()):
+            label = winapi.volume_label(root)
+            if label is not None:  # None — картридер без карты
+                name = root.rstrip("\\")
+                drives.append((root, f"{name}  {label}".rstrip()))
+        blocked = "" if usb_key_allowed(now, s) else t["usb_night"].format(report=s.report_time, morning=s.morning_time)
+        return {
+            "drives": drives,
+            "key_present": bool(self.cfg.usb_key_sha256),
+            "key_blocked": blocked,
+            "clock": t["settings_clock"].format(now=now.strftime("%H:%M"), offset=_utc_offset(now)),
+            "note": t["settings_apply_note"].format(morning=s.morning_time),
+        }
 
     # Процессы ИИ
 
@@ -403,6 +512,12 @@ class Runtime:
             return self.cfg_path.stat().st_mtime_ns
         except OSError:
             return 0
+
+    def _reload_now(self, now: datetime) -> None:
+        """После сохранения из окна настроек не ждём очередной проверки файла."""
+        self._cfg_mtime = None
+        self._cfg_checked = 0.0
+        self._reload_config(now)
 
     def _reload_config(self, now: datetime) -> None:
         mono = time.monotonic()

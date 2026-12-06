@@ -42,7 +42,7 @@ def test_test_profile_uses_short_intervals():
 
 def test_every_text_the_ui_uses_is_defined():
     used = set()
-    for name in ("runtime.py", "__main__.py"):
+    for name in ("runtime.py", "__main__.py", "ui_settings.py", "usbkey.py"):
         source = (APP / name).read_text(encoding="utf-8")
         used |= set(re.findall(r'\b(?:t|texts)\["(\w+)"\]', source))
     assert used

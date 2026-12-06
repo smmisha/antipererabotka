@@ -50,6 +50,7 @@ def test_language_change_applies_at_once_and_rebuilds_the_menu_and_windows(tmp_p
 
     assert rt.cfg.texts == EN
     assert (rt.tray.names, rt.report.names, rt.warn.names) == (["refresh_menu"], ["hide"], ["hide"])
+    assert rt.core.pending_settings is None  # язык не настройка расписания: утра не ждёт
 
 
 def test_tray_menu_labels_follow_the_current_texts():

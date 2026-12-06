@@ -48,6 +48,7 @@ def runtime_with(core, journal):
     rt.lock = Quiet()
     rt.report = Quiet()
     rt.warn = Quiet()
+    rt.settings_ui = Quiet()
     rt._zone = None
     rt.presence = Presence(open_camera=lambda: None)  # без настоящей камеры в тестах
     rt.tray = Quiet()

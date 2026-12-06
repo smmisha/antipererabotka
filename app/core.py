@@ -582,6 +582,11 @@ class Core:
             return
         self._pending = (new, self._next_morning(now))
 
+    @property
+    def pending_settings(self) -> Settings | None:
+        """Настройки, которые ждут утра."""
+        return self._pending[0] if self._pending is not None else None
+
     def take_sleep(self) -> bool:
         due, self.sleep_due = self.sleep_due, False
         return due

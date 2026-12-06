@@ -52,6 +52,9 @@ kernel32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
 kernel32.SetThreadExecutionState.restype = wintypes.DWORD
 kernel32.SetThreadExecutionState.argtypes = [wintypes.DWORD]
 kernel32.GetUserDefaultUILanguage.restype = wintypes.WORD
+kernel32.GetVolumeInformationW.argtypes = [
+    wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD, wintypes.LPVOID, wintypes.LPVOID, wintypes.LPVOID, wintypes.LPWSTR, wintypes.DWORD
+]
 user32.GetAsyncKeyState.restype = ctypes.c_short
 user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
 user32.SetWindowsHookExW.restype = wintypes.HANDLE
@@ -185,6 +188,16 @@ def removable_roots(extra: list[str]) -> set[str]:
             if kernel32.GetDriveTypeW(root) == DRIVE_REMOVABLE:
                 roots.add(root)
     return roots | {os.path.join(folder, "") for folder in extra if os.path.isdir(folder)}
+
+
+def volume_label(root: str) -> str | None:
+    """Название диска. None — носителя нет (пустой картридер). Папка теста названия не имеет."""
+    if len(root) != 3:
+        return ""
+    name = ctypes.create_unicode_buffer(261)
+    if not kernel32.GetVolumeInformationW(root, name, len(name), None, None, None, None, 0):
+        return None
+    return name.value
 
 
 def read_key(root: str) -> str | None:
