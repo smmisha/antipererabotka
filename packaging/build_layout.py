@@ -114,7 +114,7 @@ def logo(size: int, fill: float) -> Image.Image:
     return image.resize((size, size), Image.LANCZOS)
 
 
-def build(target: Path, version: str, publisher: str) -> None:
+def build(target: Path, version: str, publisher: str, identity_name: str, publisher_display: str) -> None:
     copy_python(target / "python")
     packages = runtime_distributions()
     for dist in packages:
@@ -126,7 +126,9 @@ def build(target: Path, version: str, publisher: str) -> None:
     for name, size, fill in ASSETS:
         logo(size, fill).save(target / "Assets" / name)
     manifest = (PACKAGING / "AppxManifest.xml").read_text(encoding="utf-8")
-    manifest = manifest.replace("{{VERSION}}", version).replace("{{PUBLISHER}}", escape(publisher, {'"': "&quot;"}))
+    manifest = (manifest.replace("{{VERSION}}", version).replace("{{NAME}}", escape(identity_name, {'"': "&quot;"}))
+                .replace("{{PUBLISHER}}", escape(publisher, {'"': "&quot;"}))
+                .replace("{{PUBLISHER_DISPLAY_NAME}}", escape(publisher_display)))
     (target / "AppxManifest.xml").write_text(manifest, encoding="utf-8")
     # Папка установленного пакета только для чтения: байт-код готовим заранее, чтобы запуск был быстрее.
     subprocess.run(
@@ -154,10 +156,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Собрать содержимое MSIX-пакета.")
     parser.add_argument("--version", required=True)
     parser.add_argument("--publisher", required=True)
+    parser.add_argument("--name", default="antipererabotka")
+    parser.add_argument("--publisher-display", default="antipererabotka")
     args = parser.parse_args()
     fresh = OUT / "layout.new"
     shutil.rmtree(fresh, ignore_errors=True)
-    build(fresh, args.version, args.publisher)
+    build(fresh, args.version, args.publisher, args.name, args.publisher_display)
     replace_layout(fresh)
     size = sum(f.stat().st_size for f in LAYOUT.rglob("*") if f.is_file())
     print(f"Папка пакета: {LAYOUT} ({size / 1024 / 1024:.0f} МБ)")

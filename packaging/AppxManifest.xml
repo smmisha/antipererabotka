@@ -8,17 +8,17 @@
   xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap uap5 desktop desktop4 desktop6 rescap">
-  <!-- {{VERSION}} и {{PUBLISHER}} подставляет build_layout.py. -->
-  <Identity Name="antipererabotka" Publisher="{{PUBLISHER}}" Version="{{VERSION}}" ProcessorArchitecture="x64" />
+  <!-- {{NAME}}, {{PUBLISHER}}, {{PUBLISHER_DISPLAY_NAME}} и {{VERSION}} подставляет build_layout.py. Для Store их берут из Partner Center, раздел «Идентификация продукта». -->
+  <Identity Name="{{NAME}}" Publisher="{{PUBLISHER}}" Version="{{VERSION}}" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>Антипереработка</DisplayName>
-    <PublisherDisplayName>antipererabotka</PublisherDisplayName>
+    <PublisherDisplayName>{{PUBLISHER_DISPLAY_NAME}}</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
     <!-- Без этого записи в %LOCALAPPDATA% уходили бы в отдельную папку пакета: настройки и журнал разошлись бы с обычным запуском. -->
     <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
   </Properties>
   <Dependencies>
-    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
   </Dependencies>
   <!-- Языки интерфейса, первый — по умолчанию. Сами тексты приложение берёт из app/texts.py; название в «Пуске» общее. -->
   <Resources>
