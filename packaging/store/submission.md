@@ -1,0 +1,96 @@
+# Публикация в Microsoft Store: шаги, проверки и открытые решения
+
+Что есть в этой папке: черновик листинга (`listing.md`), черновик политики (`privacy-policy.md`) и эта инструкция. Ничего не отправлено в Store, аккаунт и оплата не затрагивались.
+
+## 1. Что делаешь сам
+
+1. Создать аккаунт разработчика в Partner Center и оплатить регистрацию. Тип аккаунта и сумму смотри в Partner Center.
+2. Зарезервировать название «Антипереработка» (Reserve app name). В форме проверь, допускает ли Partner Center разные названия по языкам. Если нет, во всех языках оставь «Антипереработка». Поле `DisplayName` в манифесте сейчас «Антипереработка». Проверь, требует ли Partner Center совпадения с зарезервированным именем: поиск этого не подтвердил.
+3. В разделе «Идентификация продукта» взять три значения: Identity Name, Publisher (в виде `CN=...`) и отображаемое имя издателя. Пересобрать пакет с ними. Четвёртая часть версии должна быть 0:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_msix.ps1 -Version 1.0.0.0 -IdentityName "<Identity Name>" -Publisher "<CN=...>" -PublisherDisplayName "<имя издателя>"
+```
+
+4. Загрузить пакет `dist\antipererabotka_1.0.0.0_x64.msix`. Неподписанный подойдёт: Store подписывает пакет сам.
+5. Вставить тексты из `listing.md`, загрузить скриншоты и логотип (пометки там же).
+6. Опубликовать политику на публичной странице (GitHub Pages, сайт или другой вариант) и вставить ссылку. Текст есть на русском и английском. Для украинского листинга переведи политику, если хочешь показывать её украинским пользователям.
+7. Пройти анкету возрастного рейтинга IARC. Ответы по камере и данным — из `listing.md`.
+8. Вставить заметки для сертификации (раздел 4) в поле для тестировщиков.
+9. Прогнать App Certification Kit (WACK) на пакете до отправки. Синтаксис `appcert.exe` сверь со справкой на своей машине: я его не запускал.
+10. Отправить на сертификацию. Решение о публикации твоё.
+
+## 2. Что проверено и что нет
+
+Проверено на этой машине:
+- Сборка папки пакета и MSIX прошла без ошибок (повторно после смены MinVersion). В манифесте пакета `MinVersion="10.0.19045.0"`, пакет 82 МБ, без подписи.
+- Тесты проекта: `pytest`, 316 passed (303 прежних, 11 в `tests/test_first_setup.py` и 2 в `tests/test_config.py`). Импорт `app.__main__` проходит. Временная папка вне репозитория.
+- Манифест: Identity, Publisher, PublisherDisplayName, Version, TargetDeviceFamily, языки ru-RU, uk-UA, en-US, объявленные возможности (раздел 5).
+- Регистрация пакета в режиме разработчика и запуск через псевдоним `antipererabotka`: процесс стартует, `error.log` в тестовом профиле не появился.
+- Данные пакета пишутся в обычную папку `%LOCALAPPDATA%\antipererabotka`, а не в папку пакета.
+- В `app/` нет сетевых библиотек и вызовов сети: приложение не выходит в интернет.
+
+Не проверено (вручную, на твоём экране):
+- Окно настроек и переключение языка в собранном пакете.
+- Экран перерыва, ночная блокировка и выход из неё в собранном пакете. В тестовом профиле блокировка идёт с 4-й по 6-ю минуту, в обычном с 02:00 до 08:00. На реальном экране без тебя я не запускал.
+- Запрос доступа к камере и появление приложения в Параметрах Windows → Конфиденциальность → Камера.
+- Автозапуск (StartupTask) после установки пакета.
+- Удаление пакета: остаётся ли папка с данными. По коду и по README должна оставаться, на практике не проверено.
+- WACK: не запускал.
+- Скриншоты: нужны твои, см. `listing.md`.
+
+## 3. Открытые решения
+
+Эти вопросы не мешают сборке, но влияют на сертификацию и поведение. Решение за тобой.
+
+1. **Автозапуск.** В манифесте `desktop:StartupTask` с `Enabled="true"`: приложение стартует при входе в Windows и включено по умолчанию. Правило Store на этот счёт поиском не подтверждено. Если выключить по умолчанию, после перезагрузки перерывы не работают, пока пользователь не включит автозапуск вручную.
+2. **unvirtualizedResources.** Нужен, чтобы настройки и журнал лежали в обычной папке и были общими с обычной версией. Это ограниченная возможность: Store может запросить обоснование и отказать. Без неё данные уйдут в папку пакета, и понадобится перенос.
+3. **Выхода из приложения нет.** В трее нет пункта «Выход» (по задумке). Ночью блокировку можно снять только на 30 минут ключом или кодом. Сертификатор может спросить, как выйти. Вариант: добавить выход вне ночи.
+4. **Сон через 10 минут после ночной блокировки.** Заметное поведение, в листинге оно описано прямо. Сохранять ли его, решай ты.
+5. **Веб-камера включена по умолчанию** (`break_presence = True`). Если сделать выключенной, упростятся анкета и политика, но функция по умолчанию будет менее заметной.
+6. **Журнал растёт без очистки.** Автоудаления нет. Лимит — доработка кода, в этой задаче не делалась.
+7. **Минимальная версия.** Windows 10 версии 22H2 (MinVersion 10.0.19045.0). На более старых сборках пакет не установится. Проверено только на Windows 11 (сборка 10.0.26300). Windows 10 22H2 на тестовой машине не проверяли: перед отправкой поставить пакет и запустить на этой версии.
+
+## 4. Заметки для сертификации (English, вставить в поле Partner Center)
+
+```text
+Antipererabotka is a Windows desktop application (Win32, packaged with the Desktop Bridge). It reminds the user to take a water break after every hour of active work and locks the screen during the night.
+
+Read this first: on the first launch the app opens its settings window and does nothing (no breaks, no lock, no sleep) until the user presses Save. The default values can be saved as they are. After Save, breaks start at once. The night part depends on the "apply right away" option in Settings. If it is on and the local time is between 01:45 and 08:00 when the settings are saved, the bedtime report and the night lock appear immediately, and the computer goes to sleep 10 minutes later. If it is off (the default), the night up to the next 08:00 is not locked at all (no report, no lock, no sleep), and the first lock comes on the first night after that. For example, a save at 15:00 means no lock on the coming night; the first lock comes the night after. The normal profile uses a bedtime of 02:00 to 08:00 on the device's local clock. The test profile below shows the lock within minutes.
+
+How to test quickly (test profile)
+1. Install the package. Open PowerShell and run: antipererabotka --test
+   Timings are counted from the app start: a break after 2 minutes of active work (its buttons become available after 15 seconds away from the camera); the bedtime report at minute 3; the night lock from minute 4 to minute 6, on all monitors. The emergency code waits 20 seconds and unlocks for 30 seconds. The computer does not sleep in the test profile.
+2. In the test profile, Ctrl+Shift+F12 lifts the current lock for 30 seconds. A night lock returns until its end at minute 6. Test data is stored in %LOCALAPPDATA%\antipererabotka\test.
+
+Normal profile (Start menu): a break every 60 minutes of active work, lasting 5 minutes away from the screen (with the webcam check on, the timer stops while a face is seen). Bedtime is 02:00 by default, the report appears at 01:45, and the lock lasts until 08:00. Bedtime can be changed in the Settings window; the report and reminder move with it. Changes to the schedule and limits apply at the next morning time (08:00 by default), unless the user chooses to apply them right away in Settings.
+
+Break screen: a full-screen window on all monitors. With the optional webcam check on, the timer stops while a face is seen in the camera image and runs only while it is not; without the check the timer simply runs. When the timer reaches zero, the buttons "I drank water" and "Snooze for 10 min" become available. Snooze is allowed once per break. The check can be turned off in Settings.
+
+Input during breaks and the night lock: a low-level keyboard hook blocks the Windows key, Alt+Tab, Alt+F4, Alt+Esc and Ctrl+Esc. Ctrl+Alt+Del and the Windows security screen are not intercepted.
+
+Night lock: from bedtime until 08:00, on all monitors. It can be lifted only for a limited time. A USB key (created in Settings and written to a removable drive) unlocks the screen for 30 minutes, up to 7 times per night. An emergency code shown on the lock screen unlocks it for 30 minutes after a waiting period that starts when the code is entered (1 minute by default; the user can set 1 to 60 minutes in Settings), up to 3 times per night. Afterwards the lock returns until 08:00. The computer goes to sleep 10 minutes after the night lock appears, unless the user ticked "AI is working in the background" in the bedtime report and AI tools are running; in that case sleep follows once they have been idle for 10 minutes.
+
+Restricted capabilities:
+- runFullTrust: the app is a Python (tkinter) desktop application with an embedded runtime. Full trust is needed for its windows, the tray icon, the low-level keyboard hook, and the system sleep call used after the night lock.
+- unvirtualizedResources: settings and the local event journal are stored in the user's standard %LOCALAPPDATA%\antipererabotka folder, which the non-packaged version of the same application also uses. Without this capability the data would be written to package-private storage.
+- webcam (device capability): an optional face-presence check, used only on the break screen. Frames are processed in memory and are never stored or sent.
+
+Privacy: no network access, no accounts, no in-app purchases, no advertising, no analytics. Data stays on the device: settings, an event journal and an error log. The app does not record audio or video. It reads the Windows microphone and webcam access log only to detect calls.
+
+Startup: the app registers a Windows startup task. The user can disable it in Settings > Apps > Startup.
+
+Contact for questions: [email].
+```
+
+## 5. Объявленные возможности манифеста
+
+| Элемент | Зачем | Что проверить или решить |
+|---|---|---|
+| `runFullTrust` (rescap) | Настольное приложение на Python (tkinter), упакованное через Desktop Bridge | Ограниченная возможность: обоснование есть в заметках |
+| `unvirtualizedResources` (rescap) | Данные в обычной папке `%LOCALAPPDATA%\antipererabotka`, общей с обычной версией | Ограниченная возможность, см. раздел 3, пункт 2 |
+| `DeviceCapability webcam` | Проверка присутствия на экране перерыва, по умолчанию включена, выключается в настройках | Вручную проверить, что камера работает в пакете и появляется в Параметрах |
+| `desktop6:FileSystemWriteVirtualization` = disabled | Запись идёт в обычную папку, а не в виртуальную | Связано с `unvirtualizedResources`. Минимум сборки 1903 (18362), MinVersion 19045 это покрывает |
+| `desktop:StartupTask` с `Enabled="true"` | Запуск при входе в Windows | Раздел 3, пункт 1 |
+| `uap5:AppExecutionAlias` `antipererabotka.exe` | Команда из PowerShell (`antipererabotka --test`), задача Планировщика при установке через `install.ps1 -Msix` | Для Store-версии нужна только для тестирования |
+| `uap5:AppExecutionAlias` `antipererabotka-cli.exe` | Команды из PowerShell, например создание USB-ключа | Отдельное приложение `Cli` с `AppListEntry="none"` |

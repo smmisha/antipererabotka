@@ -5,7 +5,8 @@ import json
 
 import pytest
 
-from app.config import DEFAULT_TEXTS, Config, ConfigError, Settings, load, load_for_start, save, short_settings
+from app.config import DEFAULT_TEXTS, Config, ConfigError, Settings, load, load_for_start, save, set_language, short_settings, validate
+from app.texts import EN, OLD_RU_TEXTS, UK
 
 APP = Path(__file__).resolve().parents[1] / "app"
 
@@ -19,7 +20,7 @@ def test_defaults_match_the_spec():
     assert (s.report_time, s.reminder_time, s.night_time, s.morning_time) == ("01:45", "01:55", "02:00", "08:00")
     assert s.sleep_after_min == 10
     assert s.emergency_len == 40
-    assert s.emergency_wait_min == 60
+    assert s.emergency_wait_min == 1
     assert s.unlock_min == 30
     assert s.usb_unlock_min == 30
     assert s.flash_code_len == 40
@@ -41,7 +42,7 @@ def test_test_profile_uses_short_intervals():
 
 def test_every_text_the_ui_uses_is_defined():
     used = set()
-    for name in ("runtime.py", "__main__.py"):
+    for name in ("runtime.py", "__main__.py", "ui_settings.py", "usbkey.py"):
         source = (APP / name).read_text(encoding="utf-8")
         used |= set(re.findall(r'\b(?:t|texts)\["(\w+)"\]', source))
     assert used
@@ -86,6 +87,99 @@ def test_unknown_texts_are_ignored_and_missing_ones_use_defaults(tmp_path):
     assert cfg.texts["break_drunk"] == DEFAULT_TEXTS["break_drunk"]
 
 
+@pytest.mark.parametrize("language, texts", [("uk", UK), ("en", EN)])
+def test_new_file_gets_the_requested_language(tmp_path, language, texts):
+    path = tmp_path / "config.json"
+    cfg, error = load_for_start(path, language)
+    assert error is None
+    assert (cfg.language, cfg.texts) == (language, texts)
+    assert load(path).texts == texts
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["language"] == language
+    assert "texts" not in data  # встроенные тексты в файл не пишутся
+
+
+def test_existing_file_keeps_its_language(tmp_path):
+    path = write_config(tmp_path, {})
+    cfg, error = load_for_start(path, "en")
+    assert error is None
+    assert (cfg.language, cfg.texts) == ("ru", DEFAULT_TEXTS)
+
+
+def test_own_texts_are_kept_per_language(tmp_path):
+    path = write_config(tmp_path, {"language": "en", "texts": {"break_title": "Своё"}, "texts_en": {"break_title": "My own"}})
+    cfg = load(path)
+    assert cfg.texts["break_title"] == "My own"
+    assert cfg.texts["break_drunk"] == EN["break_drunk"]
+    set_language(cfg, "ru")
+    assert cfg.texts["break_title"] == "Своё"
+    set_language(cfg, "uk")
+    assert cfg.texts == UK
+    save(path, cfg)
+    again = load(path)
+    assert (again.language, again.texts) == ("uk", UK)
+    set_language(again, "en")
+    assert again.texts["break_title"] == "My own"
+    set_language(again, "ru")
+    assert again.texts["break_title"] == "Своё"
+
+
+def test_save_writes_only_the_user_edits(tmp_path):
+    path = write_config(tmp_path, {"texts": {"break_title": "Своё", "no_such_key": "x"}})
+    save(path, load(path))
+    assert json.loads(path.read_text(encoding="utf-8"))["texts"] == {"break_title": "Своё"}  # неизвестный ключ не пишем
+
+
+def test_default_texts_are_not_written(tmp_path):
+    path = tmp_path / "config.json"
+    save(path, Config())
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert not {"texts", "texts_uk", "texts_en"} & set(data)
+    assert load(path).texts == DEFAULT_TEXTS
+
+
+def test_old_full_copy_does_not_hide_new_texts(tmp_path):
+    # Старая версия записала весь раздел texts. В нём прежние строки, которые с тех пор поменялись.
+    old_copy = dict(DEFAULT_TEXTS, **{key: values[0] for key, values in OLD_RU_TEXTS.items()})
+    path = write_config(tmp_path, {"texts": old_copy})
+    cfg = load(path)
+    for key in OLD_RU_TEXTS:
+        assert cfg.texts[key] == DEFAULT_TEXTS[key]
+    save(path, cfg)
+    assert "texts" not in json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_switching_language_keeps_only_the_edits(tmp_path):
+    path = write_config(tmp_path, {"texts": {"break_title": "Своё"}})
+    cfg = load(path)
+    set_language(cfg, "en")
+    save(path, cfg)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["texts"] == {"break_title": "Своё"}
+    assert "texts_en" not in data
+    assert load(path).texts == EN
+    back = load(path)
+    set_language(back, "ru")
+    assert back.texts["break_title"] == "Своё"
+
+
+@pytest.mark.parametrize("data", [{"language": "de"}, {"language": 5}, {"texts_en": []}, {"texts_uk": {"break_title": 1}}])
+def test_invalid_language_data_is_rejected(tmp_path, data):
+    with pytest.raises(ConfigError):
+        load(write_config(tmp_path, data))
+
+
+def test_unknown_language_is_not_set():
+    with pytest.raises(ConfigError):
+        set_language(Config(), "de")
+
+
+def test_settings_from_the_window_are_checked_like_the_file():
+    assert validate(Settings()) == Settings()
+    with pytest.raises(ConfigError):
+        validate(Settings(night_time="08:30"))
+
+
 def test_broken_json_at_start_uses_defaults_and_keeps_the_file(tmp_path):
     path = tmp_path / "config.json"
     path.write_text("{не json", encoding="utf-8")
@@ -93,6 +187,26 @@ def test_broken_json_at_start_uses_defaults_and_keeps_the_file(tmp_path):
     assert error is not None
     assert cfg.settings == Settings()
     assert path.read_text(encoding="utf-8") == "{не json"
+
+
+def test_unreadable_file_gives_a_reason_without_path(tmp_path, monkeypatch):
+    path = tmp_path / "config.json"
+    path.write_text("{}", encoding="utf-8")
+
+    def locked(_path):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr("app.config.load", locked)
+    cfg, error = load_for_start(path)
+    assert error == "Permission denied"  # только причина: путь попадает в журнал, а его там быть не должно
+    assert cfg.settings == Settings()
+
+
+def test_broken_json_gives_a_reason_without_path(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text("{не json", encoding="utf-8")
+    _, error = load_for_start(path)
+    assert error and str(tmp_path) not in error and "config.json" not in error
 
 
 def test_valid_file_starts_without_error(tmp_path):
@@ -107,7 +221,7 @@ def test_ai_defaults_match_the_spec():
     s = Settings()
     assert s.ai_mode_enabled is True
     assert s.ai_quiet_min == 10
-    assert s.ai_cap_time == "04:00"
+    assert s.ai_cap_time == "08:00"
     assert s.ai_poll_s == 15
     assert s.ai_cpu_pct == 5
     assert s.ai_io_kb == 200
@@ -132,7 +246,6 @@ def test_test_profile_for_ai_is_short():
         {"ai_cap_time": "25:00"},
         {"ai_cap_time": "01:00"},  # раньше блокировки
         {"ai_cap_time": "02:00"},  # совпадает с блокировкой
-        {"ai_cap_time": "08:00"},  # это уже утро
         {"ai_cap_time": "09:00"},  # после утра
         {"ai_poll_s": 4},
         {"ai_poll_s": 61},
@@ -154,11 +267,16 @@ def test_invalid_ai_settings_are_rejected(tmp_path, settings):
 
 
 def test_ai_cap_must_follow_a_later_night_lock(tmp_path):
-    # Блокировка в 05:00 позже обычного ai_cap_time 04:00: без нового времени конфиг неверный.
+    # Блокировка в 05:00 позже ai_cap_time 04:00: без нового времени конфиг неверный.
     with pytest.raises(ConfigError):
-        load(write_config(tmp_path, {"settings": {"night_time": "05:00"}}))
+        load(write_config(tmp_path, {"settings": {"night_time": "05:00", "ai_cap_time": "04:00"}}))
     cfg = load(write_config(tmp_path, {"settings": {"night_time": "05:00", "ai_cap_time": "06:30"}}))
     assert cfg.settings.ai_cap_time == "06:30"
+
+
+def test_ai_cap_defaults_to_the_morning(tmp_path):
+    cfg = load(write_config(tmp_path, {"settings": {"night_time": "05:00"}}))
+    assert cfg.settings.ai_cap_time == "08:00"
 
 
 def test_valid_ai_settings_are_read(tmp_path):

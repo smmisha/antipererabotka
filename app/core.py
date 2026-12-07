@@ -23,6 +23,9 @@ TEST_NIGHT_MIN = (3.0, 3.5, 4.0, 6.0)  # тест: отчёт, напомина�
 TEST_AI_CAP_MIN = 8.0  # тест: режим «ИИ» заканчивается не позже этого (минуты от старта)
 FINAL_WARNING_S = 60.0  # за столько секунд до блокировки окно отчёта показывается снова
 LOCK_STATES = ("break", "night")
+OFFSET_STEP_S = 900.0  # смещения местного времени от UTC кратны 15 минутам
+# Сроки в местном времени: при сдвиге местного времени их переносим, чтобы длились столько же настоящих минут.
+LOCAL_TIMERS = ("break_since", "snooze_until", "_postponed_since", "lock_since", "unlock_from", "unlock_until", "wait_until")
 
 
 @dataclass(frozen=True)
@@ -54,7 +57,7 @@ def logical_day_start(at: datetime, s: Settings) -> datetime:
 
 def at_logical_day(day_start: datetime, hhmm: str, s: Settings) -> datetime:
     """Момент ЧЧ:ММ внутри логического дня, который начался в day_start. Время до полуночи тоже попадает в день."""
-    offset = int((_clock(hhmm) - _clock(s.morning_time)) // timedelta(minutes=1)) % 1440
+    offset = int((_clock(hhmm) - _clock(s.morning_time)) // timedelta(minutes=1)) % 1440 or 1440  # утро — конец дня, а не его начало
     return day_start + timedelta(minutes=offset)
 
 
@@ -128,7 +131,15 @@ def restored_active(active_s: float, beat_at: datetime, now: datetime, idle_rese
 
 
 class Core:
-    def __init__(self, s: Settings, start: datetime, make_code: Callable[[], str] | None = None) -> None:
+    def __init__(
+        self,
+        s: Settings,
+        start: datetime,
+        make_code: Callable[[], str] | None = None,
+        *,
+        setup_open: bool = False,
+        night_skip_until: datetime | None = None,
+    ) -> None:
         self.s = s
         self.start = start
         self._make_code = make_code or self._random_code
@@ -159,7 +170,7 @@ class Core:
         self._report_for: datetime | None = None
         self._reminder_for: datetime | None = None
         self._pending: tuple[Settings, datetime] | None = None
-        self._last: tuple[int, float] | None = None
+        self._last: tuple[int, float, datetime] | None = None
         self._unflushed_s = 0.0
         self._events: list[Event] = []
         self.ai_request = False  # галочка «Сейчас в фоне работает ИИ», живёт одну ночь
@@ -168,6 +179,8 @@ class Core:
         self._ai_names: tuple[str, ...] = ()
         self._quiet: QuietTimer | None = None
         self._final_for: datetime | None = None
+        self._setup_open = setup_open  # первая настройка при установке: пока не сохранена, применяется сразу
+        self._night_skip_until = night_skip_until  # первое сохранение с «утром»: ночь до этого времени не блокируется
 
     def _random_code(self) -> str:
         return "".join(secrets.choice(CODE_ALPHABET) for _ in range(self.s.emergency_len))
@@ -192,6 +205,16 @@ class Core:
     @property
     def warning_visible(self) -> bool:
         return self._warning_on
+
+    @property
+    def flash_spent(self) -> bool:
+        """Разблокировки флешкой на эту ночь кончились."""
+        return self.flash_used >= self.s.flash_unlocks_per_night
+
+    @property
+    def emergency_spent(self) -> bool:
+        """Разблокировки без флешки на эту ночь кончились."""
+        return self.emergency_used >= self.s.emergency_unlocks_per_night
 
     @property
     def ai_mode(self) -> bool:
@@ -236,14 +259,17 @@ class Core:
         present — человек у экрана (True), нет (False), неизвестно (None: отсчёт идёт по времени)."""
         ev: list[Event] = self._events
         self._events = []
+        if self._setup_open:  # первая настройка не сохранена: программа ничего не показывает и не считает
+            return ev
         self._apply_pending(now, ev)
         self._ai_active = ai_active
         self._ai_names = tuple(ai_names) if ai_active else ()
         in_night = self.in_night(now)
-        dt, resumed = self._check_time(now, ticks_ms, wall, in_night, ev)
+        locked_night = in_night and not self._night_skipped(now)
+        dt, resumed = self._check_time(now, ticks_ms, wall, locked_night, ev)
         if self.break_since is not None and present:
             self._break_present_s += dt  # перерыв стоит, пока человек у экрана
-        if in_night:
+        if locked_night:
             self._night_tick(now, resumed, wall, ev)
         elif self._night_key is not None:
             self._end_night(now, ev)
@@ -286,12 +312,13 @@ class Core:
 
     def _check_time(self, now: datetime, ticks_ms: int, wall: float, in_night: bool, ev: list[Event]) -> tuple[float, bool]:
         if self._last is None:
-            self._last = (ticks_ms, wall)
+            self._last = (ticks_ms, wall, now)
             return 0.0, False
-        last_ticks, last_wall = self._last
-        self._last = (ticks_ms, wall)
+        last_ticks, last_wall, last_now = self._last
+        self._last = (ticks_ms, wall, now)
         d_ticks = (ticks_ms - last_ticks) / 1000
         d_wall = wall - last_wall
+        self._follow_local_shift((now - last_now).total_seconds() - d_wall)
         dt = min(max(d_ticks, 0.0), MAX_STEP_S)
         if abs(d_wall - d_ticks) > CLOCK_TOLERANCE_S:
             ev.append(Event("clock_change", now, {"delta_s": round(d_wall - d_ticks)}))
@@ -299,6 +326,19 @@ class Core:
                 ev.append(Event("bypass", now, {"reason": "clock"}))
             return dt, False
         return dt, d_wall > RESUME_GAP_S
+
+    def _follow_local_shift(self, shift_s: float) -> None:
+        """Местное время сдвинулось относительно UTC: переход на летнее или зимнее время или новый часовой пояс."""
+        step = round(shift_s / OFFSET_STEP_S) * OFFSET_STEP_S
+        if not step or abs(shift_s - step) > RESUME_GAP_S:
+            return
+        delta = timedelta(seconds=step)
+        for name in LOCAL_TIMERS:
+            value = getattr(self, name)
+            if value is not None:
+                setattr(self, name, value + delta)
+        if self._quiet is not None:
+            self._quiet.shift(delta)
 
     def _night_tick(self, now: datetime, resumed: bool, wall: float, ev: list[Event]) -> None:
         night = self.night(now)
@@ -453,9 +493,13 @@ class Core:
             self._pending = None
             ev.append(Event("settings_changed", now))
 
-    def _next_morning(self, now: datetime) -> datetime:
-        at = datetime.combine(now.date(), time()) + _clock(self.s.morning_time)
+    def _next_morning(self, now: datetime, morning: str | None = None) -> datetime:
+        at = datetime.combine(now.date(), time()) + _clock(morning or self.s.morning_time)
         return at if at > now else at + timedelta(days=1)
+
+    def _night_skipped(self, now: datetime) -> bool:
+        """Первое сохранение при установке с «утром»: до ближайшего утра ночь не блокируется, перерывы идут как обычно."""
+        return self._night_skip_until is not None and now < self._night_skip_until
 
     # Действия пользователя и служебные вызовы.
 
@@ -485,7 +529,7 @@ class Core:
         if not self._lock_shown:
             return "wrong"
         if secret and self._flash_matches(wall, typed, secret):
-            if self.flash_used >= self.s.flash_unlocks_per_night:
+            if self.flash_spent:
                 return "usb_limit"
             self.flash_used += 1
             self._begin_unlock(now, "usb_code", self.s.usb_unlock_min)
@@ -493,7 +537,7 @@ class Core:
             self._end_ai_mode(now, "unlock", self._events)
             return ""
         if self.wait_until is None and self._emergency_matches(typed):
-            if self.emergency_used >= self.s.emergency_unlocks_per_night:
+            if self.emergency_spent:
                 return "emergency_limit"
             self.emergency_used += 1
             self.wait_until = now + timedelta(minutes=self.s.emergency_wait_min)
@@ -531,6 +575,12 @@ class Core:
         if accepted_at is not None:
             self.wait_until = accepted_at + timedelta(minutes=self.s.emergency_wait_min)
 
+    def restore_unlock(self, start: datetime, method: str, now: datetime) -> None:
+        """Разблокировка, которая ещё идёт после перезапуска, продолжается до своего конца. Окно берём из журнала, новое событие не пишем."""
+        minutes = self.s.usb_unlock_min if method == "usb_code" else self.s.unlock_min
+        if start + timedelta(minutes=minutes) > now:
+            self._begin_unlock(start, method, minutes)
+
     def dismiss_warning(self) -> None:
         self._warning_on = False
 
@@ -547,13 +597,37 @@ class Core:
         return ev
 
     def request_settings(self, new: Settings, now: datetime) -> None:
-        """Новые настройки вступят только утром, в morning_time. В тестовом режиме игнорируются."""
+        """Новые настройки вступят утром, в morning_time, если не выбрано «сразу». Первая настройка при установке применяется сразу, но ночь до утра не блокируется, если не выбрано «сразу». В тестовом режиме игнорируются."""
         if self.s.test_mode:
             return
+        first, self._setup_open = self._setup_open, False
+        if first and not new.apply_changes_now:
+            self._night_skip_until = self._next_morning(now, new.morning_time)
+            self._events.append(Event("night_skip", now, {"until": self._night_skip_until.isoformat(timespec="minutes")}))
         if new == self.s:
             self._pending = None
             return
+        if first or self.s.apply_changes_now:
+            self.s = new
+            self._pending = None
+            self._events.append(Event("settings_changed", now))
+            return
         self._pending = (new, self._next_morning(now))
+
+    @property
+    def setup_open(self) -> bool:
+        """Первая настройка при установке ещё не сохранена."""
+        return self._setup_open
+
+    @property
+    def pending_settings(self) -> Settings | None:
+        """Настройки, которые ждут утра."""
+        return self._pending[0] if self._pending is not None else None
+
+    def take_events(self) -> list[Event]:
+        """События, накопленные вне опроса (сохранение настроек). Их пишем в журнал сразу: выход до следующего опроса не должен их терять."""
+        ev, self._events = self._events, []
+        return ev
 
     def take_sleep(self) -> bool:
         due, self.sleep_due = self.sleep_due, False

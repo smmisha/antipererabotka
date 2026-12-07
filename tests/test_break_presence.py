@@ -1,8 +1,12 @@
 """Отсчёт перерыва по времени отсутствия у экрана и модуль присутствия без настоящей камеры."""
 
+import shutil
 import time
 from datetime import datetime, timedelta
 
+import cv2
+
+from app import presence
 from app.config import Settings
 from app.core import Core
 from app.presence import Presence
@@ -89,3 +93,21 @@ def test_presence_reports_face_and_releases_camera():
     presence.stop()
     assert presence.present is None
     assert camera.released
+
+
+def test_cascade_loads_from_a_cyrillic_path(tmp_path):
+    folder = tmp_path / "каскад"
+    folder.mkdir()
+    copy = folder / presence.CASCADE_NAME
+    shutil.copyfile(cv2.data.haarcascades + presence.CASCADE_NAME, copy)
+    cascade = presence._load_cascade(str(copy))
+    assert cascade is not None and not cascade.empty()
+
+
+def test_missing_cascade_file_gives_none(tmp_path):
+    assert presence._load_cascade(str(tmp_path / "нет.xml")) is None
+
+
+def test_without_cascade_the_camera_stays_off(monkeypatch):
+    monkeypatch.setattr(presence, "_CASCADE", None)
+    assert presence._open_camera() is None
