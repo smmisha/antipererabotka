@@ -2,7 +2,7 @@
 
 Черновик для публикации. Перед публикацией проверь каждый пункт на своём компьютере и заполни квадратные скобки.
 
-Версия приложения: 1.0.0.0. Дата: [дата публикации]. Разработчик: [имя или название, как в Partner Center]. Контакт: [почта или страница поддержки].
+Версия приложения: 1.0.0.0. Дата: [дата публикации]. Разработчик: socialmediamisha. Контакт: [почта или страница поддержки].
 
 ## Коротко
 
@@ -77,7 +77,7 @@
 
 Draft for publication. Before publishing, check each statement on your own computer and fill in the brackets.
 
-App version: 1.0.0.0. Date: [publication date]. Developer: [name as in Partner Center]. Contact: [email or support page].
+App version: 1.0.0.0. Date: [publication date]. Developer: socialmediamisha. Contact: [email or support page].
 
 ## In short
 
