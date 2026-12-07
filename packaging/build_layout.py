@@ -114,12 +114,28 @@ def logo(size: int, fill: float) -> Image.Image:
     return image.resize((size, size), Image.LANCZOS)
 
 
-def build(target: Path, version: str, publisher: str, identity_name: str, publisher_display: str) -> None:
+def copy_runtime(target: Path) -> list[metadata.Distribution]:
+    """Python, зависимости из .venv и код приложения: всё, что нужно для запуска. Возвращает пакеты, попавшие в сборку.
+    Общая часть MSIX-пакета и портативной сборки (build_portable.py)."""
     copy_python(target / "python")
     packages = runtime_distributions()
     for dist in packages:
         copy_distribution(dist, target / "python" / "Lib" / "site-packages")
     shutil.copytree(ROOT / "app", target / "app", ignore=shutil.ignore_patterns("__pycache__"))
+    return packages
+
+
+def compile_bytecode(target: Path) -> None:
+    """Папка установленного пакета только для чтения: байт-код готовим заранее, чтобы запуск был быстрее."""
+    subprocess.run(
+        [str(target / "python" / "python.exe"), "-m", "compileall", "-q", "-j", "0",
+         "--invalidation-mode", "unchecked-hash", str(target / "python" / "Lib"), str(target / "app")],
+        check=True,
+    )
+
+
+def build(target: Path, version: str, publisher: str, identity_name: str, publisher_display: str) -> None:
+    packages = copy_runtime(target)
     for name, stub, python in LAUNCHERS:
         write_launcher(target / name, stub, python)
     (target / "Assets").mkdir()
@@ -130,12 +146,7 @@ def build(target: Path, version: str, publisher: str, identity_name: str, publis
                 .replace("{{PUBLISHER}}", escape(publisher, {'"': "&quot;"}))
                 .replace("{{PUBLISHER_DISPLAY_NAME}}", escape(publisher_display)))
     (target / "AppxManifest.xml").write_text(manifest, encoding="utf-8")
-    # Папка установленного пакета только для чтения: байт-код готовим заранее, чтобы запуск был быстрее.
-    subprocess.run(
-        [str(target / "python" / "python.exe"), "-m", "compileall", "-q", "-j", "0",
-         "--invalidation-mode", "unchecked-hash", str(target / "python" / "Lib"), str(target / "app")],
-        check=True,
-    )
+    compile_bytecode(target)
     print("Пакеты:", ", ".join(f"{d.metadata['Name']} {d.version}" for d in packages))
 
 
