@@ -32,7 +32,7 @@ class Clock:
 
 @pytest.mark.parametrize("shift", [HOUR, -HOUR, timedelta(hours=3, minutes=45)])  # все три остаются внутри ночи
 def test_emergency_wait_keeps_its_real_length(shift):
-    clock = Clock(Core(NORMAL, datetime(2026, 3, 29, 3, 0)), datetime(2026, 3, 29, 3, 0))
+    clock = Clock(Core(Settings(emergency_wait_min=60), datetime(2026, 3, 29, 3, 0)), datetime(2026, 3, 29, 3, 0))
     assert clock.core.submit(clock.now, clock.wall, clock.core.emergency_code, None) == ""
     clock.run(60)
     left = clock.core.wait_until - clock.now

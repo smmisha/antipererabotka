@@ -10,6 +10,7 @@ from pathlib import Path
 from tkinter import messagebox
 
 from . import ai_watch, config, usbkey, winapi
+from .core import night_for
 from .runtime import Runtime
 from .storage import Storage
 from .tray import set_window_icon
@@ -69,12 +70,16 @@ def main(argv: list[str] | None = None) -> int:
     root.withdraw()
     set_window_icon(root)
     if first_run and not args.test:
+        now = datetime.now()
+        night = night_for(now, cfg.settings)
         text = cfg.texts["first_run"].format(
             interval=int(cfg.settings.break_interval_min),
             report=cfg.settings.report_time,
             night=cfg.settings.night_time,
             morning=cfg.settings.morning_time,
         )
+        if night.report <= now < night.morning:
+            text += "\n\n" + cfg.texts["first_run_night"]
         messagebox.showinfo(cfg.texts["first_run_title"], text, parent=root)
     runtime = Runtime(
         root,
@@ -84,8 +89,11 @@ def main(argv: list[str] | None = None) -> int:
         test=args.test,
         test_key_dir=args.test_key_dir,
         config_error=config_error,
+        first_run=first_run and not args.test,
     )
     runtime.start()
+    if runtime.core.setup_open:
+        runtime.open_settings()  # пока настройки не сохранены, программа не работает: окно открываем при каждом запуске
     try:
         root.mainloop()
     except KeyboardInterrupt:

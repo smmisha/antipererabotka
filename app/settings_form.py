@@ -47,6 +47,7 @@ SECTIONS: tuple[tuple[str, tuple[Field, ...]], ...] = (
             Field("report_before_min", "settings_report_before", "int", 1, 240),  # в файле report_time
             _ranged("sleep_after_min", "settings_sleep_after"),
             Field("ai_mode_enabled", "settings_ai_mode", "bool"),
+            Field("apply_changes_now", "settings_apply_now", "bool"),
         ),
     ),
     (

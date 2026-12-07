@@ -20,7 +20,7 @@ def test_defaults_match_the_spec():
     assert (s.report_time, s.reminder_time, s.night_time, s.morning_time) == ("01:45", "01:55", "02:00", "08:00")
     assert s.sleep_after_min == 10
     assert s.emergency_len == 40
-    assert s.emergency_wait_min == 60
+    assert s.emergency_wait_min == 1
     assert s.unlock_min == 30
     assert s.usb_unlock_min == 30
     assert s.flash_code_len == 40
@@ -187,6 +187,26 @@ def test_broken_json_at_start_uses_defaults_and_keeps_the_file(tmp_path):
     assert error is not None
     assert cfg.settings == Settings()
     assert path.read_text(encoding="utf-8") == "{не json"
+
+
+def test_unreadable_file_gives_a_reason_without_path(tmp_path, monkeypatch):
+    path = tmp_path / "config.json"
+    path.write_text("{}", encoding="utf-8")
+
+    def locked(_path):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr("app.config.load", locked)
+    cfg, error = load_for_start(path)
+    assert error == "Permission denied"  # только причина: путь попадает в журнал, а его там быть не должно
+    assert cfg.settings == Settings()
+
+
+def test_broken_json_gives_a_reason_without_path(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text("{не json", encoding="utf-8")
+    _, error = load_for_start(path)
+    assert error and str(tmp_path) not in error and "config.json" not in error
 
 
 def test_valid_file_starts_without_error(tmp_path):

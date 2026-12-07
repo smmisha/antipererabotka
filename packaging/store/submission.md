@@ -24,7 +24,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_msix.ps1 -
 
 Проверено на этой машине:
 - Сборка папки пакета и MSIX прошла без ошибок (повторно после смены MinVersion). В манифесте пакета `MinVersion="10.0.19045.0"`, пакет 82 МБ, без подписи.
-- Тесты проекта: `pytest`, 303 passed, как до изменений. Временная папка вне репозитория.
+- Тесты проекта: `pytest`, 316 passed (303 прежних, 11 в `tests/test_first_setup.py` и 2 в `tests/test_config.py`). Импорт `app.__main__` проходит. Временная папка вне репозитория.
 - Манифест: Identity, Publisher, PublisherDisplayName, Version, TargetDeviceFamily, языки ru-RU, uk-UA, en-US, объявленные возможности (раздел 5).
 - Регистрация пакета в режиме разработчика и запуск через псевдоним `antipererabotka`: процесс стартует, `error.log` в тестовом профиле не появился.
 - Данные пакета пишутся в обычную папку `%LOCALAPPDATA%\antipererabotka`, а не в папку пакета.
@@ -56,20 +56,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_msix.ps1 -
 ```text
 Antipererabotka is a Windows desktop application (Win32, packaged with the Desktop Bridge). It reminds the user to take a water break after every hour of active work and locks the screen during the night.
 
-Read this first: the normal profile uses a bedtime of 02:00 to 08:00 on the device's local clock. If your local time is between 01:45 and 08:00 when you start the app, the bedtime report and the night lock appear immediately, and the computer goes to sleep 10 minutes later. To avoid this, use the test profile below.
+Read this first: on the first launch the app opens its settings window and does nothing (no breaks, no lock, no sleep) until the user presses Save. The default values can be saved as they are. After Save, breaks start at once. The night part depends on the "apply right away" option in Settings. If it is on and the local time is between 01:45 and 08:00 when the settings are saved, the bedtime report and the night lock appear immediately, and the computer goes to sleep 10 minutes later. If it is off (the default), the night up to the next 08:00 is not locked at all (no report, no lock, no sleep), and the first lock comes on the first night after that. For example, a save at 15:00 means no lock on the coming night; the first lock comes the night after. The normal profile uses a bedtime of 02:00 to 08:00 on the device's local clock. The test profile below shows the lock within minutes.
 
 How to test quickly (test profile)
 1. Install the package. Open PowerShell and run: antipererabotka --test
    Timings are counted from the app start: a break after 2 minutes of active work (its buttons become available after 15 seconds away from the camera); the bedtime report at minute 3; the night lock from minute 4 to minute 6, on all monitors. The emergency code waits 20 seconds and unlocks for 30 seconds. The computer does not sleep in the test profile.
 2. In the test profile, Ctrl+Shift+F12 lifts the current lock for 30 seconds. A night lock returns until its end at minute 6. Test data is stored in %LOCALAPPDATA%\antipererabotka\test.
 
-Normal profile (Start menu): a break every 60 minutes of active work, lasting 5 minutes away from the screen (with the webcam check on, the timer stops while a face is seen). Bedtime is 02:00 by default, the report appears at 01:45, and the lock lasts until 08:00. Bedtime can be changed in the Settings window; the report and reminder move with it.
+Normal profile (Start menu): a break every 60 minutes of active work, lasting 5 minutes away from the screen (with the webcam check on, the timer stops while a face is seen). Bedtime is 02:00 by default, the report appears at 01:45, and the lock lasts until 08:00. Bedtime can be changed in the Settings window; the report and reminder move with it. Changes to the schedule and limits apply at the next morning time (08:00 by default), unless the user chooses to apply them right away in Settings.
 
 Break screen: a full-screen window on all monitors. With the optional webcam check on, the timer stops while a face is seen in the camera image and runs only while it is not; without the check the timer simply runs. When the timer reaches zero, the buttons "I drank water" and "Snooze for 10 min" become available. Snooze is allowed once per break. The check can be turned off in Settings.
 
 Input during breaks and the night lock: a low-level keyboard hook blocks the Windows key, Alt+Tab, Alt+F4, Alt+Esc and Ctrl+Esc. Ctrl+Alt+Del and the Windows security screen are not intercepted.
 
-Night lock: from bedtime until 08:00, on all monitors. It can be lifted only for a limited time. A USB key (created in Settings and written to a removable drive) unlocks the screen for 30 minutes, up to 7 times per night. An emergency code shown on the lock screen unlocks it for 30 minutes after a 60-minute waiting period that starts when the code is entered, up to 3 times per night. Afterwards the lock returns until 08:00. The computer goes to sleep 10 minutes after the night lock appears, unless the user ticked "AI is working in the background" in the bedtime report and AI tools are running; in that case sleep follows once they have been idle for 10 minutes.
+Night lock: from bedtime until 08:00, on all monitors. It can be lifted only for a limited time. A USB key (created in Settings and written to a removable drive) unlocks the screen for 30 minutes, up to 7 times per night. An emergency code shown on the lock screen unlocks it for 30 minutes after a waiting period that starts when the code is entered (1 minute by default; the user can set 1 to 60 minutes in Settings), up to 3 times per night. Afterwards the lock returns until 08:00. The computer goes to sleep 10 minutes after the night lock appears, unless the user ticked "AI is working in the background" in the bedtime report and AI tools are running; in that case sleep follows once they have been idle for 10 minutes.
 
 Restricted capabilities:
 - runFullTrust: the app is a Python (tkinter) desktop application with an embedded runtime. Full trust is needed for its windows, the tray icon, the low-level keyboard hook, and the system sleep call used after the night lock.
