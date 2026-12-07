@@ -134,7 +134,7 @@ def test_activity_on_the_ninth_minute_resets_the_silence():
 # Тест 7. Разблокировка кодом в режиме
 
 def test_emergency_unlock_during_the_mode_ends_it():
-    core = night_start()
+    core = Core(replace(NORMAL, emergency_wait_min=60), datetime(2026, 10, 26, 1, 50))
     clock = Clock(core, datetime(2026, 10, 26, 1, 50), ai=True)
     core.set_ai_request(True, clock.now)
     clock.run(10 * 60 + 1)

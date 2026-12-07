@@ -32,6 +32,8 @@
 
 Как это работает:
 
+• При первом запуске программа ждёт, пока ты сохранишь настройки. До этого она ничего не блокирует. Значения по умолчанию можно принять сразу.
+
 • Час отсчитывается, пока ты работаешь. Если 5 минут не двигаешь мышь и не нажимаешь клавиши, отсчёт начинается заново.
 
 • Перерыв длится 5 минут. Если веб-камера включена и видит тебя у экрана, таймер стоит: перерыв закончится, только когда тебя не будет в кадре 5 минут. Когда таймер дошёл до нуля, становятся доступны кнопки «Вода выпита» и «Отложить на 10 минут». Отложить можно один раз за перерыв.
@@ -42,7 +44,7 @@
 
 • Когда появляется перерыв или блокировка, музыка и видео, которые Windows показывает как играющие, ставятся на паузу. Во время звонка паузу не ставим.
 
-• В 01:45 появляется отчёт перед сном. С 02:00 экран блокируется до 08:00. Блокировку можно снять на 30 минут: USB-ключом (до 7 раз за ночь) или экстренным кодом (до 3 раз за ночь; после ввода кода ожидание 60 минут по умолчанию). Потом блокировка возвращается.
+• В 01:45 появляется отчёт перед сном. С 02:00 экран блокируется до 08:00. Блокировку можно снять на 30 минут: USB-ключом (до 7 раз за ночь) или экстренным кодом (до 3 раз за ночь; после ввода кода ожидание 1 минута по умолчанию). Потом блокировка возвращается.
 
 • Через 10 минут после появления ночной блокировки компьютер переходит в спящий режим. Сохрани работу до 02:00. Если в отчёте отмечено «Сейчас в фоне работает ИИ» и ИИ-инструменты действительно работают, сон откладывается. Он наступит, когда они простоят 10 минут.
 
@@ -81,6 +83,8 @@
 
 Як це працює:
 
+• Під час першого запуску програма чекає, поки ти збережеш налаштування. До цього вона нічого не блокує. Значення за замовчуванням можна прийняти одразу.
+
 • Година відраховується, поки ти працюєш. Якщо 5 хвилин не рухаєш мишею і не натискаєш клавіші, відлік починається знову.
 
 • Перерва триває 5 хвилин. Якщо веб-камера увімкнена і бачить тебе біля екрана, таймер стоїть: перерву можна завершити лише тоді, коли тебе не буде в кадрі 5 хвилин. Коли таймер дійшов до нуля, стають доступними кнопки «Вода випита» і «Відкласти на 10 хв». Відкласти можна один раз за перерву.
@@ -91,7 +95,7 @@
 
 • Коли з'являється перерва або блокування, музика й відео, які Windows показує як такі, що грають, ставляться на паузу. Під час дзвінка паузу не ставимо.
 
-• О 01:45 з'являється звіт перед сном. З 02:00 екран блокується до 08:00. Блокування можна зняти на 30 хвилин: USB-ключем (до 7 разів за ніч) або екстреним кодом (до 3 разів за ніч; після введення коду очікування 60 хвилин за замовчуванням). Потім блокування повертається.
+• О 01:45 з'являється звіт перед сном. З 02:00 екран блокується до 08:00. Блокування можна зняти на 30 хвилин: USB-ключем (до 7 разів за ніч) або екстреним кодом (до 3 разів за ніч; після введення коду очікування 1 хвилина за замовчуванням). Потім блокування повертається.
 
 • Через 10 хвилин після нічного блокування комп'ютер переходить у режим сну. Збережи роботу до 02:00. Якщо у звіті позначено «Зараз у фоні працює ШІ» і ШІ-інструменти справді працюють, сон відкладається. Він настане, коли вони простоять 10 хвилин.
 
@@ -130,6 +134,8 @@ Antipererabotka makes breaks mandatory. After every hour of active work the scre
 
 How it works:
 
+• On the first launch the app waits until you save the settings. Until then it does not lock anything. You can accept the default values right away.
+
 • The hour counts only while you work. If you do not move the mouse or press any key for 5 minutes, the count starts over.
 
 • A break lasts 5 minutes. If the webcam check is on and sees you at the screen, the timer stops, so the break ends only after you have been out of the camera's view for 5 minutes. When the timer reaches zero, the "I drank water" and "Snooze for 10 min" buttons become available. You can snooze once per break.
@@ -140,7 +146,7 @@ How it works:
 
 • When a break or a lock appears, music and video that Windows reports as playing are paused. Nothing is paused during a call.
 
-• At 01:45 a bedtime report appears. From 02:00 the screen is locked until 08:00. The lock can be lifted for 30 minutes: with a USB key (up to 7 times a night) or with an emergency code (up to 3 times a night; after the code is entered, a 60-minute wait follows by default). Then the lock returns.
+• At 01:45 a bedtime report appears. From 02:00 the screen is locked until 08:00. The lock can be lifted for 30 minutes: with a USB key (up to 7 times a night) or with an emergency code (up to 3 times a night; after the code is entered, a 1-minute wait follows by default). Then the lock returns.
 
 • 10 minutes after the night lock appears, the computer goes to sleep. Save your work before 02:00. If you tick "AI is working in the background" in the report and AI tools are actually running, sleep is postponed while they run. Sleep follows once they have been idle for 10 minutes.
 

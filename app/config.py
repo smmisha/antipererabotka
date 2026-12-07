@@ -43,7 +43,7 @@ INT_RANGES = {
     "flash_unlocks_per_night": (1, 50),
     "emergency_unlocks_per_night": (1, 50),
 }
-BOOL_FIELDS = ("ai_mode_enabled", "break_presence")
+BOOL_FIELDS = ("ai_mode_enabled", "break_presence", "apply_changes_now")
 AI_PROCESSES_MAX = 20
 
 
@@ -67,7 +67,7 @@ class Settings:
     morning_time: str = "08:00"
     sleep_after_min: float = 10
     emergency_len: int = 40
-    emergency_wait_min: float = 60
+    emergency_wait_min: float = 1
     emergency_code_period_min: float = 2
     emergency_unlocks_per_night: int = 3
     unlock_min: float = 30
@@ -76,6 +76,8 @@ class Settings:
     flash_code_len: int = 40
     flash_code_period_min: float = 2
     warn_before_lock_s: float = 60
+    # Расписание и лимиты: по умолчанию вступают утром, в morning_time. True — сразу после сохранения.
+    apply_changes_now: bool = False
     # Режим «ИИ работает ночью». Пороги ai_cpu_pct и ai_io_kb ориентировочные, см. калибровку в README.
     ai_mode_enabled: bool = True
     ai_quiet_min: float = 10  # тишина, после которой режим «ИИ» заканчивается
@@ -264,4 +266,6 @@ def load_for_start(path: Path, language: str = "ru") -> tuple[Config, str | None
     except (OSError, ValueError) as exc:
         fallback = Config()
         set_language(fallback, language)
-        return fallback, f"config.json: {exc}"
+        # Журнал и окна получают только причину, без пути: в str(OSError) путь есть, а у ValueError его нет.
+        reason = (exc.strerror or type(exc).__name__) if isinstance(exc, OSError) else str(exc)
+        return fallback, reason

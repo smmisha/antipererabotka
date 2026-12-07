@@ -131,7 +131,15 @@ def restored_active(active_s: float, beat_at: datetime, now: datetime, idle_rese
 
 
 class Core:
-    def __init__(self, s: Settings, start: datetime, make_code: Callable[[], str] | None = None) -> None:
+    def __init__(
+        self,
+        s: Settings,
+        start: datetime,
+        make_code: Callable[[], str] | None = None,
+        *,
+        setup_open: bool = False,
+        night_skip_until: datetime | None = None,
+    ) -> None:
         self.s = s
         self.start = start
         self._make_code = make_code or self._random_code
@@ -171,6 +179,8 @@ class Core:
         self._ai_names: tuple[str, ...] = ()
         self._quiet: QuietTimer | None = None
         self._final_for: datetime | None = None
+        self._setup_open = setup_open  # первая настройка при установке: пока не сохранена, применяется сразу
+        self._night_skip_until = night_skip_until  # первое сохранение с «утром»: ночь до этого времени не блокируется
 
     def _random_code(self) -> str:
         return "".join(secrets.choice(CODE_ALPHABET) for _ in range(self.s.emergency_len))
@@ -249,14 +259,17 @@ class Core:
         present — человек у экрана (True), нет (False), неизвестно (None: отсчёт идёт по времени)."""
         ev: list[Event] = self._events
         self._events = []
+        if self._setup_open:  # первая настройка не сохранена: программа ничего не показывает и не считает
+            return ev
         self._apply_pending(now, ev)
         self._ai_active = ai_active
         self._ai_names = tuple(ai_names) if ai_active else ()
         in_night = self.in_night(now)
-        dt, resumed = self._check_time(now, ticks_ms, wall, in_night, ev)
+        locked_night = in_night and not self._night_skipped(now)
+        dt, resumed = self._check_time(now, ticks_ms, wall, locked_night, ev)
         if self.break_since is not None and present:
             self._break_present_s += dt  # перерыв стоит, пока человек у экрана
-        if in_night:
+        if locked_night:
             self._night_tick(now, resumed, wall, ev)
         elif self._night_key is not None:
             self._end_night(now, ev)
@@ -480,9 +493,13 @@ class Core:
             self._pending = None
             ev.append(Event("settings_changed", now))
 
-    def _next_morning(self, now: datetime) -> datetime:
-        at = datetime.combine(now.date(), time()) + _clock(self.s.morning_time)
+    def _next_morning(self, now: datetime, morning: str | None = None) -> datetime:
+        at = datetime.combine(now.date(), time()) + _clock(morning or self.s.morning_time)
         return at if at > now else at + timedelta(days=1)
+
+    def _night_skipped(self, now: datetime) -> bool:
+        """Первое сохранение при установке с «утром»: до ближайшего утра ночь не блокируется, перерывы идут как обычно."""
+        return self._night_skip_until is not None and now < self._night_skip_until
 
     # Действия пользователя и служебные вызовы.
 
@@ -580,18 +597,37 @@ class Core:
         return ev
 
     def request_settings(self, new: Settings, now: datetime) -> None:
-        """Новые настройки вступят только утром, в morning_time. В тестовом режиме игнорируются."""
+        """Новые настройки вступят утром, в morning_time, если не выбрано «сразу». Первая настройка при установке применяется сразу, но ночь до утра не блокируется, если не выбрано «сразу». В тестовом режиме игнорируются."""
         if self.s.test_mode:
             return
+        first, self._setup_open = self._setup_open, False
+        if first and not new.apply_changes_now:
+            self._night_skip_until = self._next_morning(now, new.morning_time)
+            self._events.append(Event("night_skip", now, {"until": self._night_skip_until.isoformat(timespec="minutes")}))
         if new == self.s:
             self._pending = None
             return
+        if first or self.s.apply_changes_now:
+            self.s = new
+            self._pending = None
+            self._events.append(Event("settings_changed", now))
+            return
         self._pending = (new, self._next_morning(now))
+
+    @property
+    def setup_open(self) -> bool:
+        """Первая настройка при установке ещё не сохранена."""
+        return self._setup_open
 
     @property
     def pending_settings(self) -> Settings | None:
         """Настройки, которые ждут утра."""
         return self._pending[0] if self._pending is not None else None
+
+    def take_events(self) -> list[Event]:
+        """События, накопленные вне опроса (сохранение настроек). Их пишем в журнал сразу: выход до следующего опроса не должен их терять."""
+        ev, self._events = self._events, []
+        return ev
 
     def take_sleep(self) -> bool:
         due, self.sleep_due = self.sleep_due, False

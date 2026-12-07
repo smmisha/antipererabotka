@@ -19,7 +19,7 @@ def test_counts_and_pending_wait_come_back_from_the_journal(tmp_path):
         ]
     )
     now = datetime(2026, 10, 26, 4, 0)
-    core = Core(Settings(), now)
+    core = Core(Settings(emergency_wait_min=60), now)
     rt = Runtime.__new__(Runtime)
     rt.core = core
     rt.storage = storage

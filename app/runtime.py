@@ -57,6 +57,7 @@ class Runtime:
         test: bool,
         test_key_dir: str | None,
         config_error: str | None = None,
+        first_run: bool = False,
     ) -> None:
         self.root = root
         self.data = data
@@ -65,6 +66,7 @@ class Runtime:
         self.test = test
         self.test_key_dir = test_key_dir
         self._config_error = config_error
+        self._first_run = first_run  # новый config.json при этом запуске: первая настройка применяется сразу
         self.cfg_path = data / config.CONFIG_NAME
         self.settings: Settings = config.short_settings() if test else cfg.settings
         self.core: Core | None = None
@@ -117,11 +119,8 @@ class Runtime:
                 "settings_loaded",
                 now,
                 {
-                    "path": str(self.cfg_path),
                     "file_size": self.cfg_path.stat().st_size if self.cfg_path.exists() else None,
                     "config_error": self._config_error,
-                    "code": str(Path(config.__file__).parent),
-                    "cwd": str(Path.cwd()),
                     "language": self.cfg.language,
                     "time_zone": self._zone,
                     "break_interval_min": s.break_interval_min,
@@ -135,9 +134,11 @@ class Runtime:
         ]
         if self._config_error:
             events.append(Event("config_invalid", now, {"reason": self._config_error}))
-            self._log_error_text(self._config_error)
+            self._log_error_text(f"config.json: {self._config_error}")
         last = self.storage.last_beat()
-        self.core = Core(self.settings, now)
+        if self._first_run and not self.test:
+            self.storage.log([Event("first_run", now)])
+        self.core = Core(self.settings, now, setup_open=self._setup_state(), night_skip_until=self._night_skip_state(now))
         if last is not None:
             beat_at, state, active_s = last
             bypass = bypass_event(now, state, self.storage.ended_since(beat_at), self._rebooted_since(beat_at))
@@ -365,6 +366,26 @@ class Runtime:
 
     # Настройки
 
+    def _setup_state(self) -> bool:
+        """Первая настройка не сохранена: программа ждёт сохранения в окне настроек. Состояние берётся из журнала, поэтому перезапуск ничего не меняет."""
+        if self.test:
+            return False
+        rows = self.storage.events_since(("first_run", "settings_saved"), datetime(2000, 1, 1))
+        firsts = [when for when, kind, _ in rows if kind == "first_run"]
+        if not firsts:
+            return False
+        return not any(kind == "settings_saved" and when > firsts[-1] for when, kind, _ in rows)
+
+    def _night_skip_state(self, now: datetime) -> datetime | None:
+        """Конец ночного пропуска после первого сохранения при установке с «утром». Берём из журнала, чтобы перезапуск ничего не менял."""
+        if self.test:
+            return None
+        rows = self.storage.events_since(("night_skip",), datetime(2000, 1, 1))
+        if not rows:
+            return None
+        until = datetime.fromisoformat(rows[-1][2]["until"])
+        return until if until > now else None
+
     def open_settings(self) -> None:
         if self.core.break_visible or self.core.lock_visible:
             return
@@ -400,6 +421,9 @@ class Runtime:
             return False, t["settings_save_failed"].format(error=exc), False
         now = datetime.now()
         self._reload_now(now)
+        if self.core.setup_open:  # файл не перечитался (занят антивирусом и т. п.): первое сохранение всё равно запускает программу
+            self.core.request_settings(cfg.settings, now)
+        self.storage.log(self.core.take_events())  # night_skip и settings_changed пишем сразу, не дожидаясь опроса
         self.storage.log([Event("settings_saved", now, {"changed": sorted(edits), "language": language})])
         t = self.cfg.texts
         if self.core.pending_settings is not None:
@@ -438,6 +462,14 @@ class Runtime:
             "status": self._settings_status(datetime.now()),
         }
 
+    def _apply_note(self, s: Settings) -> str:
+        t = self.cfg.texts
+        if self.core.setup_open:
+            return t["settings_apply_note_setup"]
+        if s.apply_changes_now:
+            return t["settings_apply_note_now"]
+        return t["settings_apply_note"].format(morning=s.morning_time)
+
     def _settings_status(self, now: datetime) -> dict:
         t = self.cfg.texts
         s = self.core.s
@@ -453,7 +485,7 @@ class Runtime:
             "key_present": bool(self.cfg.usb_key_sha256),
             "key_blocked": blocked,
             "clock": t["settings_clock"].format(now=now.strftime("%H:%M"), offset=_utc_offset(now)),
-            "note": t["settings_apply_note"].format(morning=s.morning_time),
+            "note": self._apply_note(s),
         }
 
     # Процессы ИИ

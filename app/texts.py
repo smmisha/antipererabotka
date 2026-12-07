@@ -61,10 +61,11 @@ RU = {
     "stat_ai": "Ночью работал ИИ: {n} мин",
     "first_run_title": "Антипереработка",
     "first_run": (
-        "Перерыв на воду каждые {interval} мин активной работы.\n"
-        "Отчёт в {report}, блокировка в {night}, утро в {morning}.\n\n"
-        "Настройки и ключ на флешке — в меню значка в трее."
+        "Антипереработка не работает, пока вы не сохраните настройки. Сейчас откроется окно настроек.\n"
+        "Перерыв на воду каждые {interval} мин активной работы. Отчёт в {report}, ночью экран блокируется с {night} до {morning}.\n\n"
+        "Это значения по умолчанию, мы их рекомендуем. Расписание выбираете вы."
     ),
+    "first_run_night": "Сейчас ночь. Ночная блокировка начнётся сразу, только если включено «сразу». Иначе эта ночь не блокируется.",
     "test_banner": "ТЕСТ",
     "settings_title": "Настройки",
     "settings_language": "Язык",
@@ -96,6 +97,9 @@ RU = {
     "settings_off": "выкл",
     "settings_clock": "Время идёт по часам компьютера: {now}, {offset}. Свой пояс выбирать не нужно.",
     "settings_apply_note": "Расписание и лимиты вступают в силу утром, в {morning}, чтобы их нельзя было ослабить в моменте. Язык и ключ меняются сразу.",
+    "settings_apply_note_now": "Расписание и лимиты меняются сразу, язык и ключ тоже.",
+    "settings_apply_note_setup": "Программа начнёт работать после «Сохранить»: перерывы начнутся сразу. Ночная блокировка начнётся сразу, только если включено «сразу». Иначе ночь до ближайшего утра не блокируется.",
+    "settings_apply_now": "Менять расписание и лимиты сразу, а не утром",
     "settings_save": "Сохранить",
     "settings_defaults": "По умолчанию",
     "settings_close": "Закрыть",
@@ -172,10 +176,11 @@ UK = {
     "stat_ai": "Вночі працював ШІ: {n} хв",
     "first_run_title": "Антипереробка",
     "first_run": (
-        "Перерва на воду кожні {interval} хв активної роботи.\n"
-        "Звіт о {report}, блокування о {night}, ранок о {morning}.\n\n"
-        "Налаштування і ключ на флешці — в меню значка в треї."
+        "Антипереробка не працює, поки ви не збережете налаштування. Зараз відкриється вікно налаштувань.\n"
+        "Перерва на воду кожні {interval} хв активної роботи. Звіт о {report}, уночі екран блокується з {night} до {morning}.\n\n"
+        "Це значення за замовчуванням, ми їх рекомендуємо. Розклад обираєте ви."
     ),
+    "first_run_night": "Зараз ніч. Нічне блокування почнеться одразу, лише якщо ввімкнено «одразу». Інакше ця ніч не блокується.",
     "test_banner": "ТЕСТ",
     "settings_title": "Налаштування",
     "settings_language": "Мова",
@@ -207,6 +212,9 @@ UK = {
     "settings_off": "вимкнено",
     "settings_clock": "Час іде за годинником комп’ютера: {now}, {offset}. Свій пояс обирати не треба.",
     "settings_apply_note": "Розклад і ліміти починають діяти вранці, о {morning}, щоб їх не можна було послабити в моменті. Мова і ключ змінюються одразу.",
+    "settings_apply_note_now": "Розклад і ліміти змінюються одразу, мова і ключ теж.",
+    "settings_apply_note_setup": "Програма почне працювати після «Зберегти»: перерви почнуться одразу. Нічне блокування почнеться одразу, лише якщо ввімкнено «одразу». Інакше ніч до найближчого ранку не блокується.",
+    "settings_apply_now": "Змінювати розклад і ліміти одразу, а не вранці",
     "settings_save": "Зберегти",
     "settings_defaults": "За замовчуванням",
     "settings_close": "Закрити",
@@ -283,10 +291,11 @@ EN = {
     "stat_ai": "AI worked at night: {n} min",
     "first_run_title": "Anti-Overwork",
     "first_run": (
-        "A water break every {interval} min of active work.\n"
-        "Report at {report}, lock at {night}, morning at {morning}.\n\n"
-        "Settings and the USB key are in the tray icon menu."
+        "Anti-Overwork does not work until you save the settings. The settings window opens now.\n"
+        "A water break every {interval} min of active work. Report at {report}; at night the screen locks from {night} to {morning}.\n\n"
+        "These are the default values, and we recommend them. The schedule is yours to choose."
     ),
+    "first_run_night": "It is night now. The night lock starts right away only if “right away” is on. Otherwise this night is not locked.",
     "test_banner": "TEST",
     "settings_title": "Settings",
     "settings_language": "Language",
@@ -318,6 +327,9 @@ EN = {
     "settings_off": "off",
     "settings_clock": "Times follow this computer’s clock: {now}, {offset}. No time zone to pick.",
     "settings_apply_note": "Schedule and limits apply in the morning, at {morning}, so they cannot be loosened on the spot. Language and the key change right away.",
+    "settings_apply_note_now": "Schedule and limits change right away. Language and the key too.",
+    "settings_apply_note_setup": "The app starts working after you press Save: breaks start right away. The night lock starts right away only if “right away” is on. Otherwise the night up to the next morning is not locked.",
+    "settings_apply_now": "Change the schedule and limits right away, not in the morning",
     "settings_save": "Save",
     "settings_defaults": "Defaults",
     "settings_close": "Close",

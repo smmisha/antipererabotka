@@ -21,7 +21,7 @@ def create(
     cfg, config_error = config.load_for_start(cfg_path, language)
     t = cfg.texts
     if config_error:
-        return False, t["usb_config_broken"].format(error=config_error)
+        return False, t["usb_config_broken"].format(error=f"config.json: {config_error}")
     settings = active or (config.short_settings() if test else cfg.settings)
     if not usb_key_allowed(now, settings):
         return False, t["usb_night"].format(report=settings.report_time, morning=settings.morning_time)

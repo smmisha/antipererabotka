@@ -299,7 +299,7 @@ def test_flash_code_unlocks_for_current_and_previous_window_only():
 
 
 def test_emergency_code_waits_an_hour_then_unlocks_for_30_minutes():
-    core = Core(NORMAL, datetime(2026, 10, 26, 2, 0))
+    core = Core(replace(NORMAL, emergency_wait_min=60), datetime(2026, 10, 26, 2, 0))
     t = Ticker(core, datetime(2026, 10, 26, 2, 0))
     code = core.emergency_code
     assert len(code) == 40
@@ -406,7 +406,7 @@ def test_night_counts_from_the_journal_are_respected_after_a_restart():
 
 
 def test_pending_emergency_wait_survives_a_restart():
-    core = Core(NORMAL, datetime(2026, 10, 26, 2, 30))
+    core = Core(replace(NORMAL, emergency_wait_min=60), datetime(2026, 10, 26, 2, 30))
     accepted = datetime(2026, 10, 26, 2, 10)
     core.restore_night(datetime(2026, 10, 26, 1, 45), flash_used=0, emergency_used=1, accepted_at=accepted)
     t = Ticker(core, datetime(2026, 10, 26, 2, 30))

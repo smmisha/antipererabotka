@@ -13,7 +13,7 @@ from app.ui_lock import LockScreen, _update_night
 T = config.DEFAULT_TEXTS
 NIGHT = datetime(2026, 10, 26, 3, 0)
 SECRET = "ab" * 32
-LIMITS = replace(Settings(), emergency_unlocks_per_night=1, flash_unlocks_per_night=2)
+LIMITS = replace(Settings(), emergency_unlocks_per_night=1, flash_unlocks_per_night=2, emergency_wait_min=60)
 
 
 def locked_core(flash_used=0, emergency_used=0, accepted_at=None):
