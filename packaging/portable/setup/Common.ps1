@@ -25,7 +25,8 @@ function Get-SetupLanguage([string]$Override) {
 }
 
 function Get-AppProcess([string]$Path) {
-    # Процессы приложения, запущенные именно из этого pythonw.exe: чужие pythonw.exe не трогаем.
+    # Процессы приложения: pythonw.exe из этого пути с аргументом -m app (так их запускает задача Планировщика).
+    # Без -m app нашли бы и сам Install.exe или Uninstall.exe: его запускает тот же pythonw.exe, и установщик закрыл бы себя.
     Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" |
-        Where-Object { $_.ExecutablePath -and ($_.ExecutablePath -ieq $Path) }
+        Where-Object { $_.ExecutablePath -and ($_.ExecutablePath -ieq $Path) -and $_.CommandLine -match '\s-m\s+app(\s|$)' }
 }
