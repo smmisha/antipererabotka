@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import argparse
 import io
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from importlib import metadata
 from pathlib import Path
@@ -26,6 +28,25 @@ PYTHON_FILES = ("python.exe", "pythonw.exe", "python3.dll", "vcruntime140.dll", 
 LIB_SKIP = {"site-packages", "test", "idlelib", "turtledemo", "ensurepip"}
 # Запускающие файлы: тот же механизм, что у exe от pip. Заглушка distlib + строка с интерпретатором + zip с __main__.py.
 LAUNCHERS = (("antipererabotka.exe", "w64.exe", "pythonw.exe"),)
+# Манифест запускающего exe с объявлением DPI-осведомлённости: WACK проверяет её в манифесте точки входа.
+# Окна создаёт pythonw.exe, он выставляет DPI сам (app/winapi.py, set_dpi_aware).
+LAUNCHER_MANIFEST = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"></requestedExecutionLevel>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2, PerMonitor</dpiAwareness>
+    </windowsSettings>
+  </application>
+</assembly>
+"""
 MAIN_PY = "import sys\n\nfrom app.__main__ import main\n\nsys.exit(main())\n"
 ACCENT = "#3a7bd5"  # как знак на окнах (ui_lock.ACCENT)
 ASSETS = (("StoreLogo.png", 50, 1.0), ("Square44x44Logo.png", 44, 1.0), ("Square150x150Logo.png", 150, 0.6))
@@ -87,13 +108,29 @@ def copy_distribution(dist: metadata.Distribution, target: Path) -> None:
         shutil.copy2(site / entry, destination)
 
 
+def find_mt() -> Path:
+    """mt.exe из Windows SDK, которым записывается манифест. Тот же SDK, что нужен makeappx в build_msix.ps1."""
+    kits = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Windows Kits" / "10" / "bin"
+    found = sorted(kits.glob("10.*/x64/mt.exe"), key=lambda p: [int(part) for part in p.parent.parent.name.split(".")])
+    if not found:
+        raise SystemExit("Не найден mt.exe из Windows SDK.")
+    return found[-1]
+
+
 def write_launcher(path: Path, stub: str, python: str) -> None:
     stubs = Path(metadata.distribution("pip").locate_file("pip/_vendor/distlib"))
     payload = io.BytesIO()
     with zipfile.ZipFile(payload, "w") as archive:
         archive.writestr("__main__.py", MAIN_PY)
     shebang = f"#!<launcher_dir>\\python\\{python}\r\n".encode()
-    path.write_bytes((stubs / stub).read_bytes() + shebang + payload.getvalue())
+    path.write_bytes((stubs / stub).read_bytes())
+    # Манифест вписываем в PE до приписывания строки и zip: mt.exe перезаписывает файл и может отбросить хвост.
+    with tempfile.TemporaryDirectory() as tmp:
+        manifest = Path(tmp) / "launcher.manifest"
+        manifest.write_text(LAUNCHER_MANIFEST, encoding="utf-8")
+        subprocess.run([str(find_mt()), "-nologo", "-manifest", str(manifest), f"-outputresource:{path};#1"], check=True)
+    with path.open("ab") as launcher:
+        launcher.write(shebang + payload.getvalue())
 
 
 def logo(size: int, fill: float) -> Image.Image:
