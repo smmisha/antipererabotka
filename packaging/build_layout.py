@@ -25,7 +25,7 @@ BUILD_ONLY = {"pytest"}  # из requirements.txt в пакет не кладём
 PYTHON_FILES = ("python.exe", "pythonw.exe", "python3.dll", "vcruntime140.dll", "vcruntime140_1.dll", "LICENSE.txt")
 LIB_SKIP = {"site-packages", "test", "idlelib", "turtledemo", "ensurepip"}
 # Запускающие файлы: тот же механизм, что у exe от pip. Заглушка distlib + строка с интерпретатором + zip с __main__.py.
-LAUNCHERS = (("antipererabotka.exe", "w64.exe", "pythonw.exe"), ("antipererabotka-cli.exe", "t64.exe", "python.exe"))
+LAUNCHERS = (("antipererabotka.exe", "w64.exe", "pythonw.exe"),)
 MAIN_PY = "import sys\n\nfrom app.__main__ import main\n\nsys.exit(main())\n"
 ACCENT = "#3a7bd5"  # как знак на окнах (ui_lock.ACCENT)
 ASSETS = (("StoreLogo.png", 50, 1.0), ("Square44x44Logo.png", 44, 1.0), ("Square150x150Logo.png", 150, 0.6))
