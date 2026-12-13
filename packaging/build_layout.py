@@ -197,11 +197,11 @@ def embed_icon(path: Path) -> None:
         raise ctypes.WinError(ctypes.get_last_error())
 
 
-def write_launcher(path: Path, stub: str, python: str) -> None:
+def write_launcher(path: Path, stub: str, python: str, main: str = MAIN_PY) -> None:
     stubs = Path(metadata.distribution("pip").locate_file("pip/_vendor/distlib"))
     payload = io.BytesIO()
     with zipfile.ZipFile(payload, "w") as archive:
-        archive.writestr("__main__.py", MAIN_PY)
+        archive.writestr("__main__.py", main)
     shebang = f"#!<launcher_dir>\\python\\{python}\r\n".encode()
     path.write_bytes((stubs / stub).read_bytes())
     # Значок до манифеста: mt.exe тоже переписывает файл. Приписывание строки и zip — последним.

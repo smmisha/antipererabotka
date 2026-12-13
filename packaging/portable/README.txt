@@ -13,27 +13,27 @@ Windows 10 22H2 или Windows 11, 64 бита. Python и другие прог�
 УСТАНОВКА (около минуты, права администратора не нужны)
  1. Распакуй архив целиком в постоянную папку: правый щелчок по архиву, «Извлечь всё…».
     Из окна архива ничего не запускай.
- 2. Дважды щёлкни Install.cmd.
- 3. Приложение запустится, значок появится в трее (стрелка «^» на панели задач).
+ 2. Дважды щёлкни Install.exe.
+ 3. Откроется окно с результатом: нажми OK. Приложение запустится, значок появится в трее (стрелка «^» на панели задач).
     Дальше оно само стартует при входе в Windows.
 Устанавливай днём: с {{REPORT}} до {{MORNING}} установка откажется, иначе экран сразу
 заблокируется до утра.
-Приложение не подписано, поэтому Windows может предупредить о неизвестном издателе:
+Программы в архиве не подписаны, в том числе три .exe, поэтому Windows может предупредить о неизвестном издателе:
 «Подробнее», затем «Выполнить в любом случае». Предупреждений будет меньше, если до распаковки
 открыть «Свойства» архива и поставить галочку «Разблокировать».
-Потом не перемещай и не удаляй папку. Если переносишь, запусти Install.cmd заново.
+Потом не перемещай и не удаляй папку. Если переносишь, запусти Install.exe заново.
 
 СНАЧАЛА ПОСМОТРЕТЬ
-Test.cmd — тестовый режим, ничего не устанавливает. Перерыв через 2 минуты, отчёт через 3,
+Test.exe — тестовый режим, ничего не устанавливает. Перерыв через 2 минуты, отчёт через 3,
 ночная блокировка с 4-й по 6-ю минуту. Выйти из любой блокировки: Ctrl+Shift+F12 (на ноутбуке
 может понадобиться Fn). Остановить тест: закрой чёрное окно.
 
 ЕСЛИ БЛОКИРОВКА НЕ СНИМАЕТСЯ
 Ctrl+Alt+Del, Диспетчер задач, вкладка «Подробности», pythonw.exe, «Снять задачу».
-Чтобы приложение не вернулось через 5 минут, запусти Uninstall.cmd.
+Чтобы приложение не вернулось через 5 минут, запусти Uninstall.exe.
 
 УДАЛЕНИЕ
-Запусти Uninstall.cmd (выключит автозапуск и закроет приложение), потом удали папку.
+Запусти Uninstall.exe (выключит автозапуск и закроет приложение), потом удали папку.
 Настройки и журнал лежат в %LOCALAPPDATA%\antipererabotka: удали их вручную, если не нужны.
 
 ПРИВАТНОСТЬ
@@ -44,7 +44,7 @@ Ctrl+Alt+Del, Диспетчер задач, вкладка «Подробнос
 Win, Alt+Tab, Alt+F4, Alt+Esc и Ctrl+Esc.
 
 ЕСЛИ НЕ ЗАПУСКАЕТСЯ
- - Install.cmd сам проверяет, что приложение запускается, и пишет причину, если нет.
+ - Install.exe сам проверяет, что приложение запускается, и пишет причину, если нет.
  - Windows N и KN (без медиафункций): нужен Media Feature Pack от Microsoft, иначе не
    загружается библиотека OpenCV.
  - Если Windows полностью запрещает запуск (Smart App Control): приложение не подписано,
@@ -68,27 +68,27 @@ Windows 10 22H2 або Windows 11, 64 біти. Python та інші прогр�
 ВСТАНОВЛЕННЯ (близько хвилини, права адміністратора не потрібні)
  1. Розпакуй архів повністю в постійну папку: права кнопка на архіві, «Видобути все…».
     З вікна архіву нічого не запускай.
- 2. Двічі клацни Install.cmd.
- 3. Застосунок запуститься, значок з'явиться в треї (стрілка «^» на панелі завдань).
+ 2. Двічі клацни Install.exe.
+ 3. Відкриється вікно з результатом: натисни OK. Застосунок запуститься, значок з'явиться в треї (стрілка «^» на панелі завдань).
     Далі він сам стартує при вході у Windows.
 Встановлюй вдень: з {{REPORT}} до {{MORNING}} встановлення відмовиться, інакше екран одразу
 заблокується до ранку.
-Застосунок не підписано, тому Windows може попередити про невідомого видавця: «Докладніше»,
+Програми в архіві не підписані, зокрема три .exe, тому Windows може попередити про невідомого видавця: «Докладніше»,
 потім «Все одно виконати». Попереджень буде менше, якщо до розпакування відкрити «Властивості»
 архіву і поставити позначку «Розблокувати».
-Потім не переміщуй і не видаляй папку. Якщо переносиш, запусти Install.cmd знову.
+Потім не переміщуй і не видаляй папку. Якщо переносиш, запусти Install.exe знову.
 
 СПОЧАТКУ ПОДИВИТИСЯ
-Test.cmd — тестовий режим, нічого не встановлює. Перерва через 2 хвилини, звіт через 3, нічне
+Test.exe — тестовий режим, нічого не встановлює. Перерва через 2 хвилини, звіт через 3, нічне
 блокування з 4-ї по 6-ту хвилину. Вийти з будь-якого блокування: Ctrl+Shift+F12 (на ноутбуці
 може знадобитися Fn). Зупинити тест: закрий чорне вікно.
 
 ЯКЩО БЛОКУВАННЯ НЕ ЗНІМАЄТЬСЯ
 Ctrl+Alt+Del, Диспетчер завдань, вкладка «Подробиці», pythonw.exe, «Зняти завдання».
-Щоб застосунок не повернувся за 5 хвилин, запусти Uninstall.cmd.
+Щоб застосунок не повернувся за 5 хвилин, запусти Uninstall.exe.
 
 ВИДАЛЕННЯ
-Запусти Uninstall.cmd (вимкне автозапуск і закриє застосунок), потім видали папку.
+Запусти Uninstall.exe (вимкне автозапуск і закриє застосунок), потім видали папку.
 Налаштування і журнал лежать у %LOCALAPPDATA%\antipererabotka: видали їх вручну, якщо не потрібні.
 
 ПРИВАТНІСТЬ
@@ -99,7 +99,7 @@ Ctrl+Alt+Del, Диспетчер завдань, вкладка «Подроби
 Win, Alt+Tab, Alt+F4, Alt+Esc і Ctrl+Esc.
 
 ЯКЩО НЕ ЗАПУСКАЄТЬСЯ
- - Install.cmd сам перевіряє, що застосунок запускається, і пише причину, якщо ні.
+ - Install.exe сам перевіряє, що застосунок запускається, і пише причину, якщо ні.
  - Windows N і KN (без медіафункцій): потрібен Media Feature Pack від Microsoft, інакше не
    завантажується бібліотека OpenCV.
  - Якщо Windows повністю забороняє запуск (Smart App Control): застосунок не підписано,
@@ -123,27 +123,27 @@ Schedule, language and the USB key are in Settings: tray icon, "Settings".
 INSTALLATION (about a minute, no administrator rights needed)
  1. Extract the whole archive to a permanent folder: right-click it, "Extract All...".
     Do not run anything from inside the archive window.
- 2. Double-click Install.cmd.
- 3. The app starts and its icon appears in the tray (the ^ arrow on the taskbar).
+ 2. Double-click Install.exe.
+ 3. A window with the result opens: press OK. The app starts and its icon appears in the tray (the ^ arrow on the taskbar).
     From then on it starts by itself when you sign in to Windows.
 Install during the day: from {{REPORT}} to {{MORNING}} the installer refuses, otherwise the screen
 would lock until morning at once.
-The app is not code-signed, so Windows may warn about an unknown publisher: "More info", then
+The app and its three .exe files are not code-signed, so Windows may warn about an unknown publisher: "More info", then
 "Run anyway". You get fewer warnings if you open the archive's Properties before extracting
 and tick "Unblock".
-Do not move or delete the folder afterwards. If you move it, run Install.cmd again.
+Do not move or delete the folder afterwards. If you move it, run Install.exe again.
 
 TRY IT FIRST
-Test.cmd is a test mode and installs nothing. A break after 2 minutes, the report after 3, the
+Test.exe is a test mode and installs nothing. A break after 2 minutes, the report after 3, the
 night lock from minute 4 to 6. Leave any lock with Ctrl+Shift+F12 (on a laptop you may need Fn).
 Stop the test: close the black window.
 
 IF A LOCK WILL NOT GO AWAY
 Ctrl+Alt+Del, Task Manager, the Details tab, pythonw.exe, End task.
-To keep the app from coming back in 5 minutes, run Uninstall.cmd.
+To keep the app from coming back in 5 minutes, run Uninstall.exe.
 
 REMOVAL
-Run Uninstall.cmd (turns autostart off and closes the app), then delete the folder.
+Run Uninstall.exe (turns autostart off and closes the app), then delete the folder.
 Settings and the journal are in %LOCALAPPDATA%\antipererabotka; delete them by hand if you do
 not need them.
 
@@ -155,7 +155,7 @@ recorded: while the screen is locked the app sees them only to block Win, Alt+Ta
 Alt+Esc and Ctrl+Esc.
 
 IF IT DOES NOT START
- - Install.cmd checks that the app starts and prints the reason if it does not.
+ - Install.exe checks that the app starts and prints the reason if it does not.
  - Windows N and KN (without media features): install Microsoft's Media Feature Pack, otherwise
    the OpenCV library does not load.
  - If Windows blocks it completely (Smart App Control): the app is not signed and will not run
