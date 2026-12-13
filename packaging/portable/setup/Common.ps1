@@ -1,5 +1,7 @@
 # Общее для Install.ps1 и Uninstall.ps1.
 
+# Вывод в UTF-8: Install.exe и Uninstall.exe читают его как UTF-8 и показывают в окне. Без этого кавычки «» и кириллица ломаются.
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
 $TaskName = 'antipererabotka'  # та же задача, что у install.ps1 проекта: включена может быть только одна установка
 
 function Get-SetupLanguage([string]$Override) {

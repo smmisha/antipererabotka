@@ -1,7 +1,7 @@
 """Портативная сборка: dist\\antipererabotka_portable_<версия>_x64.zip, чтобы передать приложение другим людям.
 
 В архиве одна папка antipererabotka: Python из установки, на которой сделана .venv, зависимости из .venv, код приложения,
-Install.cmd и Uninstall.cmd (автозапуск), Test.cmd (тестовый режим) и README.txt на трёх языках. Ничего не скачивает
+Install.exe и Uninstall.exe (автозапуск, результат в окне Windows), Test.exe (тестовый режим в консоли), README.txt на трёх языках и папка setup со скриптами PowerShell. Ничего не скачивает
 и не устанавливает. Запуск: .\\.venv\\Scripts\\python.exe packaging\\build_portable.py
 """
 
@@ -27,15 +27,19 @@ OUT = ROOT / "build" / "portable"
 DIST = ROOT / "dist"
 TEMPLATES = layout.PACKAGING / "portable"
 FOLDER = "antipererabotka"  # единственная папка в архиве
-# cmd: только ASCII, cmd.exe ломает кириллицу. text: UTF-8 с BOM, иначе Windows PowerShell 5.1 и Блокнот читают файл как ANSI.
+# UTF-8 с BOM, иначе Windows PowerShell 5.1 и Блокнот читают файл как ANSI.
 FILES = (
-    ("README.txt", "text"),
-    ("Install.cmd", "cmd"),
-    ("Uninstall.cmd", "cmd"),
-    ("Test.cmd", "cmd"),
-    ("setup/Common.ps1", "text"),
-    ("setup/Install.ps1", "text"),
-    ("setup/Uninstall.ps1", "text"),
+    "README.txt",
+    "setup/Common.ps1",
+    "setup/Install.ps1",
+    "setup/Uninstall.ps1",
+)
+# exe: заглушка distlib, zip с launcher.py и значок. Install и Uninstall открывают окно Windows; Test — консоль,
+# закрытие окна останавливает тест (в приложении нет пункта «Выход»).
+LAUNCHERS = (
+    ("Install.exe", "w64.exe", "pythonw.exe"),
+    ("Uninstall.exe", "w64.exe", "pythonw.exe"),
+    ("Test.exe", "t64.exe", "python.exe"),
 )
 PERSONAL = ("config.json", "config.json.bak", "*.key", "*.sqlite3*", "error.log")  # чужим людям свои настройки и журнал не отдаём
 WARN_PATH = 150  # Проводник не распаковывает пути длиннее 259 знаков, часть из них съедает папка, куда распаковали
@@ -54,7 +58,7 @@ def tokens(version: str) -> dict[str, str]:
     }
 
 
-def render(name: str, kind: str, values: dict[str, str]) -> bytes:
+def render(name: str, values: dict[str, str]) -> bytes:
     text = (TEMPLATES / name).read_text(encoding="utf-8-sig")
     for key, value in values.items():
         text = text.replace("{{" + key + "}}", value)
@@ -62,20 +66,19 @@ def render(name: str, kind: str, values: dict[str, str]) -> bytes:
     if left:
         raise SystemExit(f"{name}: не подставлено {', '.join(left)}")
     text = text.replace("\r\n", "\n").replace("\n", "\r\n")
-    if kind == "cmd":
-        if not text.isascii():
-            raise SystemExit(f"{name}: в .cmd только ASCII, кириллицу cmd.exe ломает")
-        return text.encode("ascii")
     return text.encode("utf-8-sig")
 
 
 def build(target: Path, version: str) -> None:
     packages = layout.copy_runtime(target)
+    launcher = (TEMPLATES / "launcher.py").read_text(encoding="utf-8")  # один и тот же __main__.py в каждом exe
+    for name, stub, python in LAUNCHERS:
+        layout.write_launcher(target / name, stub, python, launcher)
     values = tokens(version)
-    for name, kind in FILES:
+    for name in FILES:
         path = target / name
         path.parent.mkdir(exist_ok=True)
-        path.write_bytes(render(name, kind, values))
+        path.write_bytes(render(name, values))
     layout.compile_bytecode(target)
     print("Пакеты:", ", ".join(f"{d.metadata['Name']} {d.version}" for d in packages))
 

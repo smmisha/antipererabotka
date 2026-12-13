@@ -3,7 +3,7 @@
     Включает автозапуск антипереработки из этой папки и сразу запускает приложение.
 
 .DESCRIPTION
-    Запускается через Install.cmd. Права администратора не нужны: задача Планировщика заданий создаётся для текущего
+    Запускается через Install.exe. Права администратора не нужны: задача Планировщика заданий создаётся для текущего
     пользователя (при входе в систему и затем каждые 5 минут), так же как в install.ps1 проекта. Данные в %LOCALAPPDATA% не трогаются.
     Перед включением проверяет, что папка распакована целиком, что сейчас не ночь и что приложение вообще запускается.
     Параметр -WhatIf показывает, что будет сделано, и ничего не меняет.
@@ -29,36 +29,36 @@ $Pythonw = Join-Path $Root 'python\pythonw.exe'
 
 $M = @{
     ru = @{
-        broken = 'Папка неполная: не найден python\pythonw.exe. Распакуй архив целиком (правый щелчок по архиву, «Извлечь всё…») и запусти Install.cmd из новой папки.'
-        temp = 'Install.cmd запущен из архива или из временной папки. Распакуй архив целиком (правый щелчок по архиву, «Извлечь всё…») в постоянную папку и запусти Install.cmd оттуда.'
+        broken = 'Папка неполная: не найден python\pythonw.exe. Распакуй архив целиком (правый щелчок по архиву, «Извлечь всё…») и запусти Install.exe из новой папки.'
+        temp = 'Install.exe запущен из архива или из временной папки. Распакуй архив целиком (правый щелчок по архиву, «Извлечь всё…») в постоянную папку и запусти Install.exe оттуда.'
         night = 'Сейчас ночное время (с {0} до {1}): приложение сразу заблокирует экран до утра. Установи днём, после {1}.'
         check = 'Приложение не запускается на этом компьютере. Причина:'
         replaced = 'Прежний автозапуск заменён (был: {0}).'
         what = 'Включить автозапуск и запустить приложение'
         fail = 'Не удалось включить автозапуск:'
-        done = 'Готово. Автозапуск включён, приложение запущено. Значок появится в трее (стрелка «^» на панели задач). Не перемещай и не удаляй эту папку: если переносишь, запусти Install.cmd заново.'
+        done = 'Готово. Автозапуск включён, приложение запущено. Значок появится в трее (стрелка «^» на панели задач). Не перемещай и не удаляй эту папку: если переносишь, запусти Install.exe заново.'
         notrunning = 'Автозапуск включён, но приложение пока не видно среди процессов. Если значка в трее нет, смотри error.log в {0} и README.txt.'
     }
     uk = @{
-        broken = 'Папка неповна: не знайдено python\pythonw.exe. Розпакуй архів повністю (права кнопка на архіві, «Видобути все…») і запусти Install.cmd з нової папки.'
-        temp = 'Install.cmd запущено з архіву або з тимчасової папки. Розпакуй архів повністю (права кнопка на архіві, «Видобути все…») у постійну папку і запусти Install.cmd звідти.'
+        broken = 'Папка неповна: не знайдено python\pythonw.exe. Розпакуй архів повністю (права кнопка на архіві, «Видобути все…») і запусти Install.exe з нової папки.'
+        temp = 'Install.exe запущено з архіву або з тимчасової папки. Розпакуй архів повністю (права кнопка на архіві, «Видобути все…») у постійну папку і запусти Install.exe звідти.'
         night = 'Зараз нічний час (з {0} до {1}): застосунок одразу заблокує екран до ранку. Встановлюй вдень, після {1}.'
         check = 'Застосунок не запускається на цьому комп''ютері. Причина:'
         replaced = 'Попередній автозапуск замінено (був: {0}).'
         what = 'Увімкнути автозапуск і запустити застосунок'
         fail = 'Не вдалося увімкнути автозапуск:'
-        done = 'Готово. Автозапуск увімкнено, застосунок запущено. Значок з''явиться в треї (стрілка «^» на панелі завдань). Не переміщуй і не видаляй цю папку: якщо переносиш, запусти Install.cmd знову.'
+        done = 'Готово. Автозапуск увімкнено, застосунок запущено. Значок з''явиться в треї (стрілка «^» на панелі завдань). Не переміщуй і не видаляй цю папку: якщо переносиш, запусти Install.exe знову.'
         notrunning = 'Автозапуск увімкнено, але застосунок поки не видно серед процесів. Якщо значка в треї немає, дивись error.log у {0} і README.txt.'
     }
     en = @{
-        broken = 'The folder is incomplete: python\pythonw.exe is missing. Extract the whole archive (right-click it, Extract All...) and run Install.cmd from the new folder.'
-        temp = 'Install.cmd was started from inside the archive or from a temporary folder. Extract the whole archive (right-click it, Extract All...) to a permanent folder and run Install.cmd from there.'
+        broken = 'The folder is incomplete: python\pythonw.exe is missing. Extract the whole archive (right-click it, Extract All...) and run Install.exe from the new folder.'
+        temp = 'Install.exe was started from inside the archive or from a temporary folder. Extract the whole archive (right-click it, Extract All...) to a permanent folder and run Install.exe from there.'
         night = 'It is night now (from {0} to {1}): the app would lock the screen until morning at once. Install during the day, after {1}.'
         check = 'The app cannot start on this computer. Reason:'
         replaced = 'The previous autostart was replaced (it was: {0}).'
         what = 'Turn autostart on and start the app'
         fail = 'Could not turn autostart on:'
-        done = 'Done. Autostart is on and the app is running. Its icon is in the tray (the ^ arrow on the taskbar). Do not move or delete this folder; if you move it, run Install.cmd again.'
+        done = 'Done. Autostart is on and the app is running. Its icon is in the tray (the ^ arrow on the taskbar). Do not move or delete this folder; if you move it, run Install.exe again.'
         notrunning = 'Autostart is on, but the app is not among the processes yet. If there is no tray icon, see error.log in {0} and README.txt.'
     }
 }[(Get-SetupLanguage $Language)]
@@ -123,7 +123,7 @@ if ($PSCmdlet.ShouldProcess($TaskName, $M.what)) {
             }
         }
         Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $triggers -Settings $settings -Principal $principal `
-            -Description 'Антипереработка: блокировка экрана для воды и сна. Выключается через Uninstall.cmd.' -Force | Out-Null
+            -Description 'Антипереработка: блокировка экрана для воды и сна. Выключается через Uninstall.exe.' -Force | Out-Null
         Start-ScheduledTask -TaskName $TaskName
     }
     catch {
