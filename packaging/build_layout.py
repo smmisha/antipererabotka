@@ -4,13 +4,16 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import io
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import zipfile
+from ctypes import wintypes
 from importlib import metadata
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -50,6 +53,8 @@ LAUNCHER_MANIFEST = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 MAIN_PY = "import sys\n\nfrom app.__main__ import main\n\nsys.exit(main())\n"
 ACCENT = "#3a7bd5"  # как знак на окнах (ui_lock.ACCENT)
 ASSETS = (("StoreLogo.png", 50, 1.0), ("Square44x44Logo.png", 44, 1.0), ("Square150x150Logo.png", 150, 0.6))
+ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 256)  # значки exe: мелкие для списков и вкладок Проводника, 256 для крупного показа
+RT_ICON, RT_GROUP_ICON = 3, 14  # типы ресурсов PE: отдельные значки и группа, по которой Windows выбирает значок файла
 
 
 def runtime_distributions() -> list[metadata.Distribution]:
@@ -117,6 +122,81 @@ def find_mt() -> Path:
     return found[-1]
 
 
+def resource_entries(data: bytes, types: tuple[int, ...] = ()) -> list[tuple[int, int, int]]:
+    """(тип, имя, язык) ресурсов PE-файла с числовыми id. Без types — все типы; именованные записи пропускаем."""
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    section_count = struct.unpack_from("<H", data, pe + 6)[0]
+    optional_size = struct.unpack_from("<H", data, pe + 20)[0]
+    optional = pe + 24
+    directories = optional + (112 if struct.unpack_from("<H", data, optional)[0] == 0x20B else 96)
+    resource_rva = struct.unpack_from("<I", data, directories + 2 * 8)[0]  # третья таблица каталога данных: ресурсы
+    if not resource_rva:
+        return []
+    sections = [struct.unpack_from("<IIII", data, optional + optional_size + 40 * i + 8) for i in range(section_count)]
+
+    def offset(rva: int) -> int:
+        for virtual_size, virtual_address, raw_size, raw_pointer in sections:
+            if virtual_address <= rva < virtual_address + max(virtual_size, raw_size):
+                return raw_pointer + rva - virtual_address
+        raise ValueError(f"ресурс вне секций: {rva:#x}")
+
+    def children(directory: int) -> list[tuple[int, int]]:
+        named, ids = struct.unpack_from("<HH", data, directory + 12)
+        return [struct.unpack_from("<II", data, directory + 16 + 8 * i) for i in range(named + ids)]
+
+    root = offset(resource_rva)
+    found = []
+    for type_id, type_target in children(root):
+        if type_id & 0x80000000 or (types and type_id not in types):
+            continue
+        for name_id, name_target in children(root + (type_target & 0x7FFFFFFF)):
+            if name_id & 0x80000000:
+                continue
+            found.extend((type_id, name_id, lang_id) for lang_id, _ in children(root + (name_target & 0x7FFFFFFF)))
+    return found
+
+
+def embed_icon(path: Path) -> None:
+    """Значок exe — тот же знак, что у Assets, в размерах ICON_SIZES. Значки заглушки удаляем во всех языках:
+    UpdateResource заменяет ресурс, только если совпали тип, имя и язык, иначе Проводник покажет старый значок."""
+    old = resource_entries(path.read_bytes(), (RT_ICON, RT_GROUP_ICON))  # читаем до BeginUpdateResource, он держит файл
+    frames = []
+    for size in ICON_SIZES:
+        buffer = io.BytesIO()
+        logo(size, 1.0).save(buffer, format="PNG")  # PNG в RT_ICON понимает Windows Vista и новее
+        frames.append(buffer.getvalue())
+    group = struct.pack("<HHH", 0, 1, len(frames))  # GRPICONDIR
+    for index, (size, frame) in enumerate(zip(ICON_SIZES, frames), start=1):
+        side = size if size < 256 else 0  # в записи группы ноль означает 256
+        group += struct.pack("<BBBBHHIH", side, side, 0, 0, 1, 32, len(frame), index)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.BeginUpdateResourceW.argtypes = [wintypes.LPCWSTR, wintypes.BOOL]
+    kernel32.BeginUpdateResourceW.restype = wintypes.HANDLE
+    kernel32.UpdateResourceW.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p, wintypes.WORD, ctypes.c_char_p, wintypes.DWORD]
+    kernel32.UpdateResourceW.restype = wintypes.BOOL
+    kernel32.EndUpdateResourceW.argtypes = [wintypes.HANDLE, wintypes.BOOL]
+    kernel32.EndUpdateResourceW.restype = wintypes.BOOL
+
+    def update(handle, type_id: int, name_id: int, lang: int, data: bytes | None) -> None:
+        if not kernel32.UpdateResourceW(handle, type_id, name_id, lang, data, len(data) if data else 0):  # data=None: удалить
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    handle = kernel32.BeginUpdateResourceW(str(path), False)  # False: версия и остальные ресурсы заглушки остаются
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        for type_id, name_id, lang in old:
+            update(handle, type_id, name_id, lang, None)
+        for index, frame in enumerate(frames, start=1):
+            update(handle, RT_ICON, index, 0, frame)
+        update(handle, RT_GROUP_ICON, 1, 0, group)
+    except BaseException:
+        kernel32.EndUpdateResourceW(handle, True)
+        raise
+    if not kernel32.EndUpdateResourceW(handle, False):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
 def write_launcher(path: Path, stub: str, python: str) -> None:
     stubs = Path(metadata.distribution("pip").locate_file("pip/_vendor/distlib"))
     payload = io.BytesIO()
@@ -124,6 +204,8 @@ def write_launcher(path: Path, stub: str, python: str) -> None:
         archive.writestr("__main__.py", MAIN_PY)
     shebang = f"#!<launcher_dir>\\python\\{python}\r\n".encode()
     path.write_bytes((stubs / stub).read_bytes())
+    # Значок до манифеста: mt.exe тоже переписывает файл. Приписывание строки и zip — последним.
+    embed_icon(path)
     # Манифест вписываем в PE до приписывания строки и zip: mt.exe перезаписывает файл и может отбросить хвост.
     with tempfile.TemporaryDirectory() as tmp:
         manifest = Path(tmp) / "launcher.manifest"
