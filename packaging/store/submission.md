@@ -1,24 +1,24 @@
 # Публикация в Microsoft Store: шаги, проверки и открытые решения
 
-Что есть в этой папке: черновик листинга (`listing.md`), черновик политики (`privacy-policy.md`) и эта инструкция. Заявка с пакетом 1.0.1.0 отправлена на сертификацию (статус «В процессе сертификации» на обзоре продукта, дата последнего изменения 13.12.2026). Пакет 1.0.0.0 перед отправкой удалён из заявки. Аккаунт и оплата не затрагивались.
+Что есть в этой папке: черновик листинга (`listing.md`), черновик политики (`privacy-policy.md`) и эта инструкция. Заявка с пакетом 1.0.1.0 отправлена 13.12.2026 и не прошла сертификацию: отклонено право `unvirtualizedResources` (политика 10.6.3). Пакет 1.0.2.0 собран без этого права и в заявку пока не загружен. Пакет 1.0.0.0 перед отправкой удалён из заявки. Аккаунт и оплата не затрагивались.
 
 ## 1. Что делаешь сам
 
 1. Создать аккаунт разработчика в Partner Center и оплатить регистрацию. Тип аккаунта и сумму смотри в Partner Center.
 2. Зарезервировать название «Антипереработка» (Reserve app name). В форме проверь, допускает ли Partner Center разные названия по языкам. Если нет, во всех языках оставь «Антипереработка». Поле `DisplayName` в манифесте сейчас «Антипереработка». Проверь, требует ли Partner Center совпадения с зарезервированным именем: поиск этого не подтвердил.
-3. В разделе «Идентификация продукта» взять три значения: Identity Name, Publisher (в виде `CN=...`) и отображаемое имя издателя. Пересобрать пакет с ними. Четвёртая часть версии должна быть 0. Внимание: команда ниже перезапишет `build\msix\layout` (она зарегистрирована для тестов) и файл `dist` с той же версией. Пакет 1.0.1.0 собран отдельно, в `build\msix-1.0.1.0`, поэтому эту команду для него не запускать:
+3. В разделе «Идентификация продукта» взять три значения: Identity Name, Publisher (в виде `CN=...`) и отображаемое имя издателя. Пересобрать пакет с ними. Четвёртая часть версии должна быть 0. Внимание: команда ниже перезапишет `build\msix\layout` (она зарегистрирована для тестов) и файл `dist` с той же версией. Пакеты 1.0.1.0 и 1.0.2.0 собраны отдельно, в `build\msix-1.0.1.0` и `build\msix-1.0.2.0`, поэтому эту команду для них не запускать:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_msix.ps1 -Version <версия> -IdentityName "<Identity Name>" -Publisher "<CN=...>" -PublisherDisplayName "<имя издателя>"
 ```
 
-4. Загрузить пакет `dist\antipererabotka_1.0.1.0_x64.msix` (пакет 1.0.0.0 из заявки уже удалён). Неподписанный подойдёт: Store подписывает пакет сам.
+4. В заявке заменить пакет 1.0.1.0 на `dist\antipererabotka_1.0.2.0_x64.msix`: старый пакет удалить, в нём есть `unvirtualizedResources`. Неподписанный подойдёт: Store подписывает пакет сам.
 5. Вставить тексты из `listing.md`, загрузить скриншоты и логотип (пометки там же).
 6. Опубликовать политику на публичной странице (GitHub Pages, сайт или другой вариант) и вставить ссылку. Текст есть на русском и английском. Для украинского листинга переведи политику, если хочешь показывать её украинским пользователям.
 7. Пройти анкету возрастного рейтинга IARC. Ответы по камере и данным — из `listing.md`.
 8. Вставить заметки для сертификации (раздел 4) в поле для тестировщиков.
 9. Прогнать App Certification Kit (WACK) на текущем пакете. Не выполнено. Три прогона в VM в ночь с 12 на 13 декабря 2026 (все на сборке до удаления Cli) дали `OVERALL_RESULT=FAIL`, все 24 теста FAIL. Трассировка двух последних прогонов показывает ошибку среды: в VM нет Windows SDK (`SDK References path not found` у каждого теста), TAEF не создаёт лог. Вердикта по пакету нет. Чтобы его получить, нужна VM с Windows SDK 10.0.26100 и учётной записью с латинским именем профиля (кириллица в пути — гипотеза, не проверена).
-10. Отправить на сертификацию. Сделано: заявка с пакетом 1.0.1.0 в процессе сертификации. Решение о публикации твоё.
+10. Отправить на сертификацию. Сделано: заявка с пакетом 1.0.1.0 отправлена 13.12.2026, сертификация не пройдена. Повторная отправка с пакетом 1.0.2.0 ещё не сделана. Решение о публикации твоё.
 
 ## 2. Что проверено и что нет
 
@@ -27,7 +27,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_msix.ps1 -
 - Тесты проекта: `pytest`, 316 passed (303 прежних, 11 в `tests/test_first_setup.py` и 2 в `tests/test_config.py`). Импорт `app.__main__` проходит. Временная папка вне репозитория.
 - Манифест: Identity, Publisher, PublisherDisplayName, Version, TargetDeviceFamily, языки ru-RU, uk-UA, en-US, объявленные возможности (раздел 5).
 - Регистрация пакета в режиме разработчика и запуск через псевдоним `antipererabotka`: процесс стартует, `error.log` в тестовом профиле не появился.
-- Данные пакета пишутся в обычную папку `%LOCALAPPDATA%\antipererabotka`, а не в папку пакета.
+- В манифесте 1.0.2.0 нет `unvirtualizedResources` и `desktop6:FileSystemWriteVirtualization` (проверено по файлу пакета).
 - В `app/` нет сетевых библиотек и вызовов сети: приложение не выходит в интернет.
 
 Не проверено (вручную, на твоём экране):
@@ -35,9 +35,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_msix.ps1 -
 - Экран перерыва, ночная блокировка и выход из неё в собранном пакете. В тестовом профиле блокировка идёт с 4-й по 6-ю минуту, в обычном с 02:00 до 08:00. На реальном экране без тебя я не запускал.
 - Запрос доступа к камере и появление приложения в Параметрах Windows → Конфиденциальность → Камера.
 - Автозапуск (StartupTask) после установки пакета.
-- Удаление пакета: остаётся ли папка с данными. По коду и по README должна оставаться, на практике не проверено.
+- Удаление пакета: по справке Microsoft закрытые файлы Store-версии удаляются вместе с пакетом. Что будет с правками в обычной папке `%LOCALAPPDATA%\antipererabotka`, справка не описывает. На практике не проверено.
+- Store-версия на машине, где уже стоит обычная: новые файлы идут в закрытую папку пакета, существующие файлы `%LOCALAPPDATA%\antipererabotka` Store-версия меняет на месте (справка Microsoft). Значит, данные частично общие. На машине не проверено.
+- Одновременный запуск двух версий: в коде обе используют мьютекс `Local\antipererabotka-main`, второй экземпляр должен не запуститься. Справка Microsoft мьютексы не описывает. На машине не проверено.
 - WACK: три прогона в VM в ночь с 12 на 13 декабря 2026 (все на сборке до удаления Cli, коммит `2a6bcb3`) дали `OVERALL_RESULT=FAIL`, 24 из 24 тестов FAIL. Трассировка двух последних прогонов показывает, что VM непригодна для WACK (нет Windows SDK). Прогон на текущей сборке не выполнен.
-- Заметки для сертификации (раздел 4) и статус одобрения `unvirtualizedResources` в Partner Center после отправки не сверены. В черновике 13.12.2026 было предупреждение, что `unvirtualizedResources` требует одобрения. Сессия Partner Center истекла, нужен вход.
+- Заметки для сертификации (раздел 4) и результат проверки пакета 1.0.2.0 в Partner Center не сверены: пакет ещё не загружен. 13.12.2026 отчёт отклонил `unvirtualizedResources`, в 1.0.2.0 этого права нет.
 - Скриншоты: нужны твои, см. `listing.md`.
 
 ## 3. Открытые решения
@@ -45,7 +47,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_msix.ps1 -
 Эти вопросы не мешают сборке, но влияют на сертификацию и поведение. Решение за тобой.
 
 1. **Автозапуск.** В манифесте `desktop:StartupTask` с `Enabled="true"`: приложение стартует при входе в Windows и включено по умолчанию. Правило Store на этот счёт поиском не подтверждено. Если выключить по умолчанию, после перезагрузки перерывы не работают, пока пользователь не включит автозапуск вручную.
-2. **unvirtualizedResources.** Нужен, чтобы настройки и журнал лежали в обычной папке и были общими с обычной версией. Это ограниченная возможность: Store может запросить обоснование и отказать. Без неё данные уйдут в папку пакета, и понадобится перенос.
+2. **unvirtualizedResources.** Решено убрать: 13.12.2026 Store отклонил это право. Без него новые файлы Store-версии пишутся в закрытую папку пакета, а существующие файлы `%LOCALAPPDATA%\antipererabotka` она меняет на месте. Для нового пользователя Store-версии это отдельные данные. Там, где уже стоит обычная версия, данные частично общие (раздел 2).
 3. **Выхода из приложения нет.** В трее нет пункта «Выход» (по задумке). Ночью блокировку можно снять только на 30 минут ключом или кодом. Сертификатор может спросить, как выйти. Вариант: добавить выход вне ночи.
 4. **Сон через 10 минут после ночной блокировки.** Заметное поведение, в листинге оно описано прямо. Сохранять ли его, решай ты.
 5. **Веб-камера включена по умолчанию** (`break_presence = True`). Если сделать выключенной, упростятся анкета и политика, но функция по умолчанию будет менее заметной.
@@ -63,7 +65,7 @@ Read this first: on the first launch the app opens its settings window and does 
 How to test quickly (test profile)
 1. Install the package. Open PowerShell and run: antipererabotka --test
    Timings are counted from the app start: a break after 2 minutes of active work (its buttons become available after 15 seconds away from the camera); the bedtime report at minute 3; the night lock from minute 4 to minute 6, on all monitors. The emergency code waits 20 seconds and unlocks for 30 seconds. The computer does not sleep in the test profile.
-2. In the test profile, Ctrl+Shift+F12 lifts the current lock for 30 seconds. A night lock returns until its end at minute 6. Test data is stored in %LOCALAPPDATA%\antipererabotka\test.
+2. In the test profile, Ctrl+Shift+F12 lifts the current lock for 30 seconds. A night lock returns until its end at minute 6. Test data is written under %LOCALAPPDATA%\antipererabotka\test (for a packaged app this is the package's private storage).
 
 Normal profile (Start menu): a break every 60 minutes of active work, lasting 5 minutes away from the screen (with the webcam check on, the timer stops while a face is seen). Bedtime is 02:00 by default, the report appears at 01:45, and the lock lasts until 08:00. Bedtime can be changed in the Settings window; the report and reminder move with it. Changes to the schedule and limits apply at the next morning time (08:00 by default), unless the user chooses to apply them right away in Settings.
 
@@ -75,7 +77,6 @@ Night lock: from bedtime until 08:00, on all monitors. It can be lifted only for
 
 Restricted capabilities:
 - runFullTrust: the app is a Python (tkinter) desktop application with an embedded runtime. Full trust is needed for its windows, the tray icon, the low-level keyboard hook, and the system sleep call used after the night lock.
-- unvirtualizedResources: settings and the local event journal are stored in the user's standard %LOCALAPPDATA%\antipererabotka folder, which the non-packaged version of the same application also uses. Without this capability the data would be written to package-private storage.
 - webcam (device capability): an optional face-presence check, used only on the break screen. Frames are processed in memory and are never stored or sent.
 
 Privacy: no network access, no accounts, no in-app purchases, no advertising, no analytics. Data stays on the device: settings, an event journal and an error log. The app does not record audio or video. It reads the Windows microphone and webcam access log only to detect calls.
@@ -90,8 +91,6 @@ Contact for questions: [email].
 | Элемент | Зачем | Что проверить или решить |
 |---|---|---|
 | `runFullTrust` (rescap) | Настольное приложение на Python (tkinter), упакованное через Desktop Bridge | Ограниченная возможность: обоснование есть в заметках |
-| `unvirtualizedResources` (rescap) | Данные в обычной папке `%LOCALAPPDATA%\antipererabotka`, общей с обычной версией | Ограниченная возможность, см. раздел 3, пункт 2 |
 | `DeviceCapability webcam` | Проверка присутствия на экране перерыва, по умолчанию включена, выключается в настройках | Вручную проверить, что камера работает в пакете и появляется в Параметрах |
-| `desktop6:FileSystemWriteVirtualization` = disabled | Запись идёт в обычную папку, а не в виртуальную | Связано с `unvirtualizedResources`. Минимум сборки 1903 (18362), MinVersion 19045 это покрывает |
 | `desktop:StartupTask` с `Enabled="true"` | Запуск при входе в Windows | Раздел 3, пункт 1 |
 | `uap5:AppExecutionAlias` `antipererabotka.exe` | Команда из PowerShell (`antipererabotka --test`), задача Планировщика при установке через `install.ps1 -Msix` | Для Store-версии нужна только для тестирования |
