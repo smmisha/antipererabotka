@@ -93,4 +93,3 @@ Contact for questions: [email].
 | `desktop6:FileSystemWriteVirtualization` = disabled | Запись идёт в обычную папку, а не в виртуальную | Связано с `unvirtualizedResources`. Минимум сборки 1903 (18362), MinVersion 19045 это покрывает |
 | `desktop:StartupTask` с `Enabled="true"` | Запуск при входе в Windows | Раздел 3, пункт 1 |
 | `uap5:AppExecutionAlias` `antipererabotka.exe` | Команда из PowerShell (`antipererabotka --test`), задача Планировщика при установке через `install.ps1 -Msix` | Для Store-версии нужна только для тестирования |
-| `uap5:AppExecutionAlias` `antipererabotka-cli.exe` | Команды из PowerShell, например создание USB-ключа | Отдельное приложение `Cli` с `AppListEntry="none"` |

@@ -38,7 +38,7 @@ def watch_ai() -> int:
 
 def command_name(program: str) -> str:
     """Чем запускать команды из PowerShell: из MSIX-пакета свой псевдоним, из папки проекта — Python."""
-    return "antipererabotka-cli" if Path(program).name.lower().startswith("antipererabotka") else "python -m app"
+    return "antipererabotka" if Path(program).name.lower().startswith("antipererabotka") else "python -m app"
 
 
 def main(argv: list[str] | None = None) -> int:
