@@ -33,6 +33,7 @@ $M = @{
         temp = 'Install.exe запущен из архива или из временной папки. Распакуй архив целиком (правый щелчок по архиву, «Извлечь всё…») в постоянную папку и запусти Install.exe оттуда.'
         check = 'Приложение не запускается на этом компьютере. Причина:'
         replaced = 'Прежний автозапуск заменён (был: {0}).'
+        msix = 'Уже установлена версия из Store или MSIX (автозапуск: {0}). Установщик её не закрывает, поэтому ничего не изменено. Удали её: «Параметры» → «Приложения» → «Антипереработка», потом запусти Install.exe снова.'
         what = 'Включить автозапуск и запустить приложение'
         fail = 'Не удалось включить автозапуск:'
         doneInstaller = 'Готово. Автозапуск включён, приложение запущено. Значок появится в трее (стрелка «^» на панели задач). Настройки открываются из значка в трее. Удалить: «Параметры» → «Приложения» → «Антипереработка».'
@@ -46,6 +47,7 @@ $M = @{
         temp = 'Install.exe запущено з архіву або з тимчасової папки. Розпакуй архів повністю (права кнопка на архіві, «Видобути все…») у постійну папку і запусти Install.exe звідти.'
         check = 'Застосунок не запускається на цьому комп''ютері. Причина:'
         replaced = 'Попередній автозапуск замінено (був: {0}).'
+        msix = 'Вже встановлено версію з Store або MSIX (автозапуск: {0}). Інсталятор її не закриває, тому нічого не змінено. Видали її: «Параметри» → «Застосунки» → «Антипереробка», потім запусти Install.exe знову.'
         what = 'Увімкнути автозапуск і запустити застосунок'
         fail = 'Не вдалося увімкнути автозапуск:'
         doneInstaller = 'Готово. Автозапуск увімкнено, застосунок запущено. Значок з''явиться в треї (стрілка «^» на панелі завдань). Налаштування відкриваються зі значка в треї. Видалити: «Параметри» → «Застосунки» → «Антипереробка».'
@@ -59,6 +61,7 @@ $M = @{
         temp = 'Install.exe was started from inside the archive or from a temporary folder. Extract the whole archive (right-click it, Extract All...) to a permanent folder and run Install.exe from there.'
         check = 'The app cannot start on this computer. Reason:'
         replaced = 'The previous autostart was replaced (it was: {0}).'
+        msix = 'A Store or MSIX version is already installed (autostart: {0}). The installer does not close it, so nothing was changed. To remove it: Settings → Apps → Antipererabotka, then run Install.exe again.'
         what = 'Turn autostart on and start the app'
         fail = 'Could not turn autostart on:'
         doneInstaller = 'Done. Autostart is on and the app is running. Its icon is in the tray (the ^ arrow on the taskbar). Open the settings from the tray icon. To remove it: Settings → Apps → Antipererabotka.'
@@ -101,10 +104,12 @@ if ($exitCode -ne 0) {
     exit 1
 }
 
-# 4. Прежняя задача (другая папка, прежняя версия): заменяем и закрываем то, что она запустила.
+# 3. Прежняя задача (другая папка, прежняя версия): заменяем и закрываем то, что она запустила.
 $old = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 $oldProgram = ''
 if ($old -and $old.Actions) { $oldProgram = [string]$old.Actions[0].Execute }
+# Версия из Store или MSIX: её процесс установщик не закрывает, поэтому останавливаемся до любых изменений.
+if ($oldProgram -match '\\WindowsApps\\' -and (Test-Path -LiteralPath $oldProgram)) { Stop-Setup ($M.msix -f $oldProgram) }
 $replaced = $oldProgram -and ($oldProgram -ine $Pythonw)
 
 $action = New-ScheduledTaskAction -Execute $Pythonw -Argument '-m app' -WorkingDirectory $Root
