@@ -16,8 +16,9 @@ Windows 10 22H2 или Windows 11, 64 бита. Python и другие прог�
  2. Дважды щёлкни Install.exe.
  3. Откроется окно с результатом: нажми OK. Приложение запустится, значок появится в трее (стрелка «^» на панели задач).
     Дальше оно само стартует при входе в Windows.
-Устанавливай днём: с {{REPORT}} до {{MORNING}} установка откажется, иначе экран сразу
-заблокируется до утра.
+Пока настройки не сохранены в окне «Настройки», приложение ничего не блокирует: ни днём, ни ночью.
+Если сохранить их ночью после {{NIGHT}} с «сразу», экран заблокируется до утра сразу.
+С {{REPORT}} до {{MORNING}} ключ на флешку не создаётся. Если флешки с ключом нет, останется экстренный код.
 Программы в архиве не подписаны, в том числе три .exe, поэтому Windows может предупредить о неизвестном издателе:
 «Подробнее», затем «Выполнить в любом случае». Предупреждений будет меньше, если до распаковки
 открыть «Свойства» архива и поставить галочку «Разблокировать».
@@ -71,8 +72,9 @@ Windows 10 22H2 або Windows 11, 64 біти. Python та інші прогр�
  2. Двічі клацни Install.exe.
  3. Відкриється вікно з результатом: натисни OK. Застосунок запуститься, значок з'явиться в треї (стрілка «^» на панелі завдань).
     Далі він сам стартує при вході у Windows.
-Встановлюй вдень: з {{REPORT}} до {{MORNING}} встановлення відмовиться, інакше екран одразу
-заблокується до ранку.
+Доки налаштування не збережено у вікні «Налаштування», застосунок нічого не блокує: ні вдень, ні вночі.
+Якщо зберегти їх вночі після {{NIGHT}} з «одразу», екран заблокується до ранку одразу.
+З {{REPORT}} до {{MORNING}} ключ на флешку не створюється. Якщо флешки з ключем немає, лишається екстрений код.
 Програми в архіві не підписані, зокрема три .exe, тому Windows може попередити про невідомого видавця: «Докладніше»,
 потім «Все одно виконати». Попереджень буде менше, якщо до розпакування відкрити «Властивості»
 архіву і поставити позначку «Розблокувати».
@@ -126,8 +128,9 @@ INSTALLATION (about a minute, no administrator rights needed)
  2. Double-click Install.exe.
  3. A window with the result opens: press OK. The app starts and its icon appears in the tray (the ^ arrow on the taskbar).
     From then on it starts by itself when you sign in to Windows.
-Install during the day: from {{REPORT}} to {{MORNING}} the installer refuses, otherwise the screen
-would lock until morning at once.
+Until you press Save in the Settings window, the app blocks nothing, neither by day nor at night.
+If you save at night after {{NIGHT}} with "right away", the screen locks until morning at once.
+From {{REPORT}} to {{MORNING}} a key cannot be made on a USB drive. If there is no USB drive with a key, only the emergency code is left.
 The app and its three .exe files are not code-signed, so Windows may warn about an unknown publisher: "More info", then
 "Run anyway". You get fewer warnings if you open the archive's Properties before extracting
 and tick "Unblock".
