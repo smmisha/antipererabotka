@@ -10,8 +10,10 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import hashlib
+import os
 import re
 import shutil
+import subprocess
 import sys
 import zipfile
 from datetime import date
@@ -43,6 +45,19 @@ LAUNCHERS = (
 )
 PERSONAL = ("config.json", "config.json.bak", "*.key", "*.sqlite3*", "error.log")  # чужим людям свои настройки и журнал не отдаём
 WARN_PATH = 150  # Проводник не распаковывает пути длиннее 259 знаков, часть из них съедает папка, куда распаковали
+# Установщик antipererabotka_setup_<версия>_x64.exe: один файл с тем же zip внутри (ресурс payload.zip), см. setup.cs.
+PAYLOAD = "payload.zip"
+SETUP_SOURCE = TEMPLATES / "setup.cs"
+SETUP_MANIFEST = TEMPLATES / "setup.manifest"  # asInvoker: установщику не нужны права администратора
+# Без /noconfig csc.exe не подключает сборки по умолчанию, поэтому перечисляем нужные.
+REFERENCES = (
+    "mscorlib.dll",
+    "System.dll",
+    "System.Drawing.dll",
+    "System.Windows.Forms.dll",
+    "System.IO.Compression.dll",
+    "System.IO.Compression.FileSystem.dll",
+)
 
 
 def tokens(version: str) -> dict[str, str]:
@@ -108,6 +123,35 @@ def make_zip(source: Path, files: list[Path], package: Path) -> None:
     partial.replace(package)
 
 
+def csc() -> Path:
+    """Компилятор C# из .NET Framework 4: он есть в каждой Windows, Visual Studio для него не нужна."""
+    path = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
+    if not path.is_file():
+        raise SystemExit(f"Не найден {path}: нужен .NET Framework 4, он есть в Windows 10 и 11.")
+    return path
+
+
+def make_setup(package: Path, version: str) -> Path:
+    """Установщик: один exe с архивом внутри. Распаковку, проверку и автозапуск делают setup.cs и setup\\Install.ps1."""
+    work = OUT / "setup"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    icon = work / "antipererabotka.ico"
+    layout.logo(max(layout.ICON_SIZES), 1.0).convert("RGBA").save(icon, format="ICO", sizes=[(s, s) for s in layout.ICON_SIZES])
+    exe = work / f"antipererabotka_setup_{version}_x64.exe"
+    command = [
+        str(csc()), "/nologo", "/noconfig", "/codepage:65001", "/target:winexe", "/platform:x64", "/optimize+",
+        f"/out:{exe}", f"/win32icon:{icon}", f"/win32manifest:{SETUP_MANIFEST}",
+        f"/resource:{package},{PAYLOAD}", *(f"/r:{name}" for name in REFERENCES), str(SETUP_SOURCE),
+    ]
+    if subprocess.run(command).returncode != 0:
+        raise SystemExit("csc не собрал установщик: см. сообщения выше.")
+    DIST.mkdir(parents=True, exist_ok=True)
+    target = DIST / exe.name
+    exe.replace(target)
+    return target
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Собрать портативную сборку: zip для передачи другим людям.")
     parser.add_argument("--version", default="1.0.0", help="три числа через точки, по умолчанию 1.0.0")
@@ -122,9 +166,12 @@ def main() -> int:
     files = check(source)
     package = DIST / f"antipererabotka_portable_{args.version}_x64.zip"
     make_zip(source, files, package)
+    setup = make_setup(package, args.version)
     digest = hashlib.sha256(package.read_bytes()).hexdigest()
     print(f"Архив: {package} ({package.stat().st_size / 1024 / 1024:.0f} МБ)")
-    print(f"SHA-256: {digest}")
+    print(f"SHA-256 архива: {digest}")
+    print(f"Установщик: {setup} ({setup.stat().st_size / 1024 / 1024:.0f} МБ)")
+    print(f"SHA-256 установщика: {hashlib.sha256(setup.read_bytes()).hexdigest()}")
     return 0
 
 

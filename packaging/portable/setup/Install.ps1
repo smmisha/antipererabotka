@@ -11,12 +11,16 @@
 .PARAMETER AllowNight
     Не отказывать ночью (с {{REPORT}} до {{MORNING}}). Приложение сразу заблокирует экран до утра.
 
+.PARAMETER Installer
+    Запуск из установщика (один exe, antipererabotka_setup_<версия>_x64.exe): папку пользователь не выбирал, поэтому итог без просьбы не трогать её и ярлык в «Пуск».
+
 .PARAMETER Language
     Язык сообщений: ru, uk или en. Без параметра берётся язык интерфейса Windows, как у приложения.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [switch]$AllowNight,
+    [switch]$Installer,
     [ValidateSet('ru', 'uk', 'en')]
     [string]$Language
 )
@@ -36,6 +40,9 @@ $M = @{
         replaced = 'Прежний автозапуск заменён (был: {0}).'
         what = 'Включить автозапуск и запустить приложение'
         fail = 'Не удалось включить автозапуск:'
+        doneInstaller = 'Готово. Автозапуск включён, приложение запущено. Значок появится в трее (стрелка «^» на панели задач). Настройки открываются из значка в трее. Удалить: «Параметры» → «Приложения» → «Антипереработка».'
+        shortcut = 'Антипереработка'
+        noshortcut = 'Ярлык в «Пуск» не создан. Приложение от этого работает.'
         done = 'Готово. Автозапуск включён, приложение запущено. Значок появится в трее (стрелка «^» на панели задач). Не перемещай и не удаляй эту папку: если переносишь, запусти Install.exe заново.'
         notrunning = 'Автозапуск включён, но приложение пока не видно среди процессов. Если значка в трее нет, смотри error.log в {0} и README.txt.'
     }
@@ -47,6 +54,9 @@ $M = @{
         replaced = 'Попередній автозапуск замінено (був: {0}).'
         what = 'Увімкнути автозапуск і запустити застосунок'
         fail = 'Не вдалося увімкнути автозапуск:'
+        doneInstaller = 'Готово. Автозапуск увімкнено, застосунок запущено. Значок з''явиться в треї (стрілка «^» на панелі завдань). Налаштування відкриваються зі значка в треї. Видалити: «Параметри» → «Застосунки» → «Антипереробка».'
+        shortcut = 'Антипереробка'
+        noshortcut = 'Ярлик у «Пуск» не створено. Застосунок від цього працює.'
         done = 'Готово. Автозапуск увімкнено, застосунок запущено. Значок з''явиться в треї (стрілка «^» на панелі завдань). Не переміщуй і не видаляй цю папку: якщо переносиш, запусти Install.exe знову.'
         notrunning = 'Автозапуск увімкнено, але застосунок поки не видно серед процесів. Якщо значка в треї немає, дивись error.log у {0} і README.txt.'
     }
@@ -58,6 +68,9 @@ $M = @{
         replaced = 'The previous autostart was replaced (it was: {0}).'
         what = 'Turn autostart on and start the app'
         fail = 'Could not turn autostart on:'
+        doneInstaller = 'Done. Autostart is on and the app is running. Its icon is in the tray (the ^ arrow on the taskbar). Open the settings from the tray icon. To remove it: Settings → Apps → Antipererabotka.'
+        shortcut = 'Antipererabotka'
+        noshortcut = 'The Start menu shortcut was not created. The app works without it.'
         done = 'Done. Autostart is on and the app is running. Its icon is in the tray (the ^ arrow on the taskbar). Do not move or delete this folder; if you move it, run Install.exe again.'
         notrunning = 'Autostart is on, but the app is not among the processes yet. If there is no tray icon, see error.log in {0} and README.txt.'
     }
@@ -72,6 +85,15 @@ function Stop-Setup([string]$Message) {
 function Get-Minutes([string]$Time) {
     $part = $Time.Split(':')
     [int]$part[0] * 60 + [int]$part[1]
+}
+
+function New-AppShortcut([string]$Path, [string]$Target, [string]$Arguments, [string]$WorkingDirectory, [string]$Icon) {
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($Path)
+    $link.TargetPath = $Target
+    $link.Arguments = $Arguments
+    $link.WorkingDirectory = $WorkingDirectory
+    $link.IconLocation = "$Icon,0"
+    $link.Save()
 }
 
 # 1. Папка распакована целиком и это не окно архива и не временная папка.
@@ -130,11 +152,18 @@ if ($PSCmdlet.ShouldProcess($TaskName, $M.what)) {
         Write-Host "$($M.fail) $($_.Exception.Message)" -ForegroundColor Red
         exit 1
     }
+    if ($Installer) {
+        try {
+            New-AppShortcut (Join-Path ([Environment]::GetFolderPath('Programs')) ($M.shortcut + '.lnk')) $Pythonw '-m app' $Root (Join-Path $Root 'Install.exe')
+        }
+        catch { Write-Host "$($M.noshortcut) $($_.Exception.Message)" -ForegroundColor Yellow }
+    }
     $deadline = (Get-Date).AddSeconds(20)
     do {
         Start-Sleep -Milliseconds 500
         $running = @(Get-AppProcess $Pythonw).Count -gt 0
     } until ($running -or ((Get-Date) -gt $deadline))
-    if ($running) { Write-Host $M.done -ForegroundColor Green }
+    $done = if ($Installer) { $M.doneInstaller } else { $M.done }
+    if ($running) { Write-Host $done -ForegroundColor Green }
     else { Write-Host ($M.notrunning -f $DataDir) -ForegroundColor Yellow }
 }
