@@ -66,6 +66,12 @@ def write_config(tmp_path, data):
         {"active_gap_s": 5},
         {"emergency_len": 4.5},
         {"flash_code_len": 100},
+        {"unlock_min": 0},  # разблокировка на 0 минут не открывает доступ и тратит попытку
+        {"usb_unlock_min": 0},
+        {"flash_code_period_min": 0},  # период кода: на нём делится время
+        {"emergency_wait_min": -1},
+        {"flash_unlocks_per_night": 51},
+        {"emergency_unlocks_per_night": 0},  # без ключа на флешке экстренные коды отключать нельзя: ночью не будет выхода
         {"report_time": "02:30", "reminder_time": "01:55"},
         {"night_time": "08:30"},
     ],
@@ -73,6 +79,40 @@ def write_config(tmp_path, data):
 def test_invalid_settings_are_rejected(tmp_path, settings):
     with pytest.raises(ConfigError):
         load(write_config(tmp_path, {"settings": settings}))
+
+
+@pytest.mark.parametrize("text", ["Сейчас {now", "Сейчас {hour}", "Сейчас {now!r}", "Сейчас {}"])
+def test_custom_text_with_a_wrong_placeholder_is_refused(tmp_path, text):
+    """Подстановка, которой нет в коде окна, роняет окно ночи (KeyError или ValueError): такой файл не применяем."""
+    with pytest.raises(ConfigError):
+        load(write_config(tmp_path, {"texts": {"night_now": text}}))
+
+
+def test_custom_text_with_the_same_placeholders_is_kept(tmp_path):
+    cfg = load(write_config(tmp_path, {"texts": {"night_now": "Сейчас {now}, спите"}}))
+    assert cfg.texts["night_now"] == "Сейчас {now}, спите"
+
+
+def test_braces_in_a_text_that_is_not_formatted_are_kept(tmp_path):
+    """break_title выводится как есть: скобка в нём не делает весь config.json неверным (прежние версии такое принимали)."""
+    cfg = load(write_config(tmp_path, {"texts": {"break_title": "Пора { отдохнуть }"}}))
+    assert cfg.texts["break_title"] == "Пора { отдохнуть }"
+
+
+def test_every_text_the_app_formats_is_checked_for_placeholders():
+    """Новый вызов format с ключом текста должен попасть в FORMATTED_TEXTS, иначе его подстановки не проверяются и битая скобка уронит окно."""
+    from app import config as app_config
+
+    used = set()
+    for path in Path(app_config.__file__).parent.glob("*.py"):
+        used.update(re.findall(r'\["(\w+)"\]\.format\(', path.read_text(encoding="utf-8")))
+    assert used <= app_config.FORMATTED_TEXTS, used - app_config.FORMATTED_TEXTS
+
+
+def test_file_saved_with_a_byte_order_mark_loads(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text("﻿" + json.dumps({"settings": {}}), encoding="utf-8")  # PowerShell 5.1 пишет BOM
+    assert load(path).settings == Settings()
 
 
 def test_invalid_text_is_rejected(tmp_path):
@@ -147,6 +187,13 @@ def test_old_full_copy_does_not_hide_new_texts(tmp_path):
         assert cfg.texts[key] == DEFAULT_TEXTS[key]
     save(path, cfg)
     assert "texts" not in json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_old_report_warning_copy_loads_as_the_new_default(tmp_path):
+    # Версия 1.0.2 записывала прежний текст предупреждения в config.json. Он не должен закрывать новый.
+    old = "В {night} экран заблокируется. Сохрани работу и закрой всё."
+    path = write_config(tmp_path, {"texts": {"report_warning": old}})
+    assert load(path).texts["report_warning"] == DEFAULT_TEXTS["report_warning"]
 
 
 def test_switching_language_keeps_only_the_edits(tmp_path):
@@ -296,3 +343,35 @@ def test_ai_settings_survive_save_and_load(tmp_path):
     path = tmp_path / "config.json"
     save(path, Config())
     assert load(path).settings == Settings()
+
+
+KEY = "ab" * 32  # отпечаток ключа в config.json: сам ключ на флешке, здесь важно только его наличие
+
+
+def test_zero_counts_and_wait_are_read_as_zero(tmp_path):
+    # 0 раз по флешке: флешка не разблокирует, экстренные коды остаются. 0 минут ожидания: код разблокирует сразу.
+    cfg = load(write_config(tmp_path, {"settings": {"flash_unlocks_per_night": 0, "emergency_wait_min": 0}}))
+    assert (cfg.settings.flash_unlocks_per_night, cfg.settings.emergency_wait_min) == (0, 0)
+
+
+def test_zero_emergency_codes_need_a_usb_key_and_a_flash_unlock(tmp_path):
+    with pytest.raises(ConfigError):  # без ключа ночью не будет ни одного выхода
+        load(write_config(tmp_path, {"settings": {"emergency_unlocks_per_night": 0}}))
+    cfg = load(write_config(tmp_path, {"settings": {"emergency_unlocks_per_night": 0}, "usb_key_sha256": KEY}))
+    assert cfg.settings.emergency_unlocks_per_night == 0
+    with pytest.raises(ConfigError):  # ключ есть, но и флешке 0 раз: выхода снова нет
+        load(write_config(tmp_path, {"settings": {"emergency_unlocks_per_night": 0, "flash_unlocks_per_night": 0}, "usb_key_sha256": KEY}))
+
+
+def test_zero_survives_save_and_an_absent_field_gets_its_default(tmp_path):
+    path = write_config(tmp_path, {"settings": {"flash_unlocks_per_night": 0, "emergency_wait_min": 0}})
+    save(path, load(path))
+    again = load(path)
+    assert (again.settings.flash_unlocks_per_night, again.settings.emergency_wait_min) == (0, 0)
+    assert json.loads(path.read_text(encoding="utf-8"))["settings"]["flash_unlocks_per_night"] == 0
+    assert load(write_config(tmp_path, {"settings": {}})).settings.flash_unlocks_per_night == 7  # поля нет: значение по умолчанию
+
+
+def test_limits_inside_the_old_range_still_load(tmp_path):
+    cfg = load(write_config(tmp_path, {"settings": {"flash_unlocks_per_night": 1, "emergency_unlocks_per_night": 50, "emergency_wait_min": 60}}))
+    assert (cfg.settings.flash_unlocks_per_night, cfg.settings.emergency_unlocks_per_night, cfg.settings.emergency_wait_min) == (1, 50, 60)

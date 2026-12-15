@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from pathlib import Path
+
 TRIP_AFTER = 10
 ERROR_EVERY_S = 60.0
 
@@ -47,3 +50,12 @@ class ErrorThrottle:
         repeats, self._repeats = self._repeats, 0
         self._text, self._at = text, now
         return True, repeats
+
+
+def append_error_log(data: Path, text: str) -> None:
+    """Причина сбоя — в error.log рядом с данными. Если файл не открылся (занят, это папка, диск полон), запись пропускаем: цикл важнее журнала ошибок."""
+    try:
+        with open(data / "error.log", "a", encoding="utf-8") as log:
+            log.write(f"{datetime.now():%Y-%m-%d %H:%M:%S}\n{text}\n")
+    except OSError:
+        pass

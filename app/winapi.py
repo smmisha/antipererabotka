@@ -216,7 +216,7 @@ def volume_label(root: str) -> str | None:
 def read_key(root: str) -> str | None:
     try:
         return (Path(root) / KEY_FILE).read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, ValueError):  # ValueError: чужой файл не в UTF-8 (UnicodeDecodeError) — это не ключ, а не причина падать
         return None
 
 

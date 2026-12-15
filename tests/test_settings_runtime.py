@@ -1,7 +1,9 @@
 """Окно настроек и приложение: сохранение, замена повреждённого файла, ключ на флешке, блокировки главнее настроек."""
 
+import json
 import os
 from datetime import datetime
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -69,9 +71,11 @@ def test_limits_wait_for_the_morning_and_the_language_applies_at_once(app):
     assert app.core.pending_settings.flash_unlocks_per_night == 1
     assert config.load(app.cfg_path).settings.flash_unlocks_per_night == 1
     assert "refresh_menu" in app.tray.names
-    assert [(e.kind, e.payload) for e in app.storage.events] == [
-        ("settings_saved", {"changed": ["flash_unlocks_per_night"], "language": "en"})
-    ]
+    pending, saved_event = app.storage.events
+    assert pending.kind == "settings_pending"
+    assert pending.payload["settings"]["flash_unlocks_per_night"] == 1
+    assert pending.payload["until"] == "2026-12-07T08:00"  # сохранение в 14:00 ждёт утра следующего дня
+    assert (saved_event.kind, saved_event.payload) == ("settings_saved", {"changed": ["flash_unlocks_per_night"], "language": "en"})
 
 
 def test_language_alone_does_not_wait(app):
@@ -97,6 +101,46 @@ def test_broken_file_is_replaced_only_on_request_and_a_copy_is_kept(app):
     assert (app.data / "config.json.bak").read_text(encoding="utf-8") == "{broken"
     fresh = config.load(app.cfg_path)
     assert (fresh.settings.snooze_min, fresh.usb_key_sha256) == (5, "отпечаток")
+
+
+def test_broken_file_found_on_a_reload_changes_nothing(app):
+    """Файл испортили во время работы: настройки не меняются, отложенного изменения нет, причина попадает в журнал."""
+    before = app.core.s
+    app.cfg_path.write_text("{broken", encoding="utf-8")
+    app._cfg_mtime = None
+    app._reload_config(DAY)
+    assert app.core.s == before
+    assert app.core.pending_settings is None
+    assert [e.kind for e in app.storage.events] == ["config_invalid"]
+
+
+def test_emergency_codes_cannot_be_switched_off_without_a_key(app):
+    before = app.cfg_path.read_bytes()
+    saved, message, broken = app.save_settings({"emergency_unlocks_per_night": "0"}, "ru", False)
+    assert (saved, broken) == (False, False)
+    assert message == RU["settings_error_no_exit"]
+    assert app.cfg_path.read_bytes() == before  # ничего не записано
+
+
+def test_emergency_codes_can_be_switched_off_once_a_key_exists(app):
+    cfg = config.load(app.cfg_path)
+    cfg.usb_key_sha256 = "отпечаток"
+    config.save(app.cfg_path, cfg)
+    saved, _, broken = app.save_settings({"emergency_unlocks_per_night": "0", "flash_unlocks_per_night": "0"}, "ru", False)
+    assert (saved, broken) == (False, False)  # оба способа выключены: выхода нет, так нельзя
+    saved, _, broken = app.save_settings({"emergency_unlocks_per_night": "0"}, "ru", False)
+    assert (saved, broken) == (True, False)
+    assert config.load(app.cfg_path).settings.emergency_unlocks_per_night == 0
+
+
+def test_file_edited_by_hand_into_no_exit_is_replaced_only_on_request(app):
+    app.cfg_path.write_text(json.dumps({"settings": {"emergency_unlocks_per_night": 0}}), encoding="utf-8")
+    saved, _, broken = app.save_settings({"snooze_min": "5"}, "ru", False)
+    assert (saved, broken) == (False, True)  # без ключа ноль для экстренных кодов не принимаем: файл ждёт согласия
+    saved, _, broken = app.save_settings({"snooze_min": "5"}, "ru", True)
+    assert (saved, broken) == (True, False)
+    fresh = config.load(app.cfg_path)
+    assert (fresh.settings.snooze_min, fresh.settings.emergency_unlocks_per_night) == (5, 3)  # последние рабочие настройки
 
 
 def test_key_made_in_the_window_is_used_at_once(app, tmp_path):
@@ -145,6 +189,15 @@ def test_error_in_the_settings_window_does_not_reach_the_failsafe(app):
     app._sync_settings(None, DAY)  # исключение не выходит наружу: иначе десять таких сняли бы блокировки
     assert app.settings_ui.names == ["close"]
     assert "окно сломалось" in (app.data / "error.log").read_text(encoding="utf-8")
+
+
+def test_file_reloaded_during_setup_does_not_finish_the_setup(app):
+    """Ключ записан на флешку до первого «Сохранить»: периодическая перезагрузка файла не должна закрыть первую настройку."""
+    app.core = Core(app.cfg.settings, DAY, setup_open=True)
+    config.save(app.cfg_path, replace(app.cfg, usb_key_sha256="ab" * 32))
+    app._cfg_mtime = None
+    app._reload_config(DAY)
+    assert app.core.setup_open
 
 
 def test_real_window_saves_through_the_runtime(root, app, monkeypatch):

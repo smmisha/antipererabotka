@@ -327,6 +327,34 @@ def test_emergency_code_changes_every_2_minutes_and_the_previous_one_still_works
     assert core.submit(t.now, t.wall, first, None) == ""
 
 
+def test_zero_flash_unlocks_refuse_the_usb_code_and_keep_the_emergency_code():
+    secret = "ab" * 32
+    core = Core(replace(NORMAL, flash_unlocks_per_night=0), datetime(2026, 10, 26, 3, 0))
+    t = Ticker(core, datetime(2026, 10, 26, 3, 0))
+    assert core.submit(t.now, t.wall, flash_code(secret, flash_window(t.wall, 120), 40), secret) == "usb_off"
+    assert core.flash_used == 0 and core.lock_visible
+    assert core.submit(t.now, t.wall, core.emergency_code, None) == ""
+    events = t.run(60)  # ожидание по умолчанию 1 минута
+    assert [(e.kind, e.payload) for e in events if e.kind == "unlock"] == [("unlock", {"method": "emergency"})]
+
+
+def test_zero_emergency_codes_refuse_the_code_and_keep_the_usb_key():
+    secret = "ab" * 32
+    core = Core(replace(NORMAL, emergency_unlocks_per_night=0), datetime(2026, 10, 26, 3, 0))
+    t = Ticker(core, datetime(2026, 10, 26, 3, 0))
+    assert core.submit(t.now, t.wall, core.emergency_code, None) == "emergency_off"
+    assert core.submit(t.now, t.wall, flash_code(secret, flash_window(t.wall, 120), 40), secret) == ""
+    assert (core.emergency_used, core.flash_used) == (0, 1)
+
+
+def test_zero_wait_unlocks_on_the_next_tick():
+    core = Core(replace(NORMAL, emergency_wait_min=0), datetime(2026, 10, 26, 3, 0))
+    t = Ticker(core, datetime(2026, 10, 26, 3, 0))
+    assert core.submit(t.now, t.wall, core.emergency_code, None) == ""
+    events = t.run(1)
+    assert [(e.kind, e.payload) for e in events if e.kind == "unlock"] == [("unlock", {"method": "emergency"})]
+
+
 def test_flash_unlocks_are_limited_to_seven_per_night():
     secret = "ab" * 32
     core = Core(NORMAL, datetime(2026, 10, 26, 3, 0))
@@ -471,6 +499,31 @@ def test_clock_jump_in_daytime_is_not_bypass():
     t = Ticker(core, datetime(2026, 10, 25, 10, 0))
     events = core.tick(t.now + timedelta(seconds=1 - 3600), 0.0, t.ticks + 1000, t.wall + 3601)
     assert kinds(events) == ["clock_change"]
+
+
+def _clock_moves(core, t, seconds):
+    """Системные часы сдвинули на seconds за одну секунду опроса: локальное время и time.time() переехали вместе."""
+    t.now += timedelta(seconds=1 + seconds)
+    t.ticks += 1000
+    t.wall += 1 + seconds
+    return core.tick(t.now, 0.0, t.ticks, t.wall)
+
+
+def test_clock_moved_out_of_the_night_is_a_bypass():
+    core = Core(NORMAL, datetime(2026, 10, 26, 3, 0))
+    t = Ticker(core, datetime(2026, 10, 26, 3, 0))
+    events = _clock_moves(core, t, 6 * 3600)  # утро уже прошло: блокировку сняли часами
+    assert "bypass" in kinds(events)
+    assert [e.payload for e in events if e.kind == "bypass"] == [{"reason": "clock"}]
+
+
+def test_attempts_survive_a_clock_round_trip_inside_the_same_night():
+    core = Core(NORMAL, datetime(2026, 10, 26, 2, 30))
+    t = Ticker(core, datetime(2026, 10, 26, 2, 30))
+    core.flash_used, core.emergency_used = 2, 1
+    _clock_moves(core, t, -3600)  # 01:30: ночь ушла с экрана
+    _clock_moves(core, t, 3600)  # снова 02:30, та же ночь
+    assert (core.flash_used, core.emergency_used) == (2, 1)
 
 
 def test_autumn_dst_switch_is_not_a_clock_change():

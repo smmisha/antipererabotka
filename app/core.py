@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 
 from .ai_watch import QuietTimer
-from .config import Settings
+from .config import Settings, settings_payload
 
 # Без похожих знаков: 0/O, 1/l/I и строчная o (похожа на 0).
 CODE_ALPHABET = "".join(c for c in string.ascii_letters + string.digits if c not in "0O1lIo")
@@ -166,6 +166,7 @@ class Core:
         self._lock_shown = False
         self._slept = False
         self._night_key: datetime | None = None
+        self._counted_night: datetime | None = None  # ночь, за которую попытки уже посчитаны: возврат в неё после перевода часов их не обнуляет
         self._night_started = False
         self._report_for: datetime | None = None
         self._reminder_for: datetime | None = None
@@ -266,7 +267,9 @@ class Core:
         self._ai_names = tuple(ai_names) if ai_active else ()
         in_night = self.in_night(now)
         locked_night = in_night and not self._night_skipped(now)
-        dt, resumed = self._check_time(now, ticks_ms, wall, locked_night, ev)
+        # Перевод часов уводит из ночи: блокировка до скачка была на экране, значит это обход, даже если сейчас уже не ночь.
+        was_locked = locked_night or self._night_key is not None
+        dt, resumed = self._check_time(now, ticks_ms, wall, was_locked, ev)
         if self.break_since is not None and present:
             self._break_present_s += dt  # перерыв стоит, пока человек у экрана
         if locked_night:
@@ -310,7 +313,7 @@ class Core:
             return False
         return self.snooze_until is None or now >= self.snooze_until
 
-    def _check_time(self, now: datetime, ticks_ms: int, wall: float, in_night: bool, ev: list[Event]) -> tuple[float, bool]:
+    def _check_time(self, now: datetime, ticks_ms: int, wall: float, was_locked: bool, ev: list[Event]) -> tuple[float, bool]:
         if self._last is None:
             self._last = (ticks_ms, wall, now)
             return 0.0, False
@@ -322,7 +325,7 @@ class Core:
         dt = min(max(d_ticks, 0.0), MAX_STEP_S)
         if abs(d_wall - d_ticks) > CLOCK_TOLERANCE_S:
             ev.append(Event("clock_change", now, {"delta_s": round(d_wall - d_ticks)}))
-            if in_night:
+            if was_locked:
                 ev.append(Event("bypass", now, {"reason": "clock"}))
             return dt, False
         return dt, d_wall > RESUME_GAP_S
@@ -346,8 +349,11 @@ class Core:
             self._night_key = night.report
             self._night_started = False
             self._slept = False
-            self.flash_used = 0
-            self.emergency_used = 0
+            if night.report != self._counted_night:  # та же ночь после перевода часов: попытки и ожидание сохраняем
+                self._counted_night = night.report
+                self.flash_used = 0
+                self.emergency_used = 0
+                self.wait_until = None
             self.ai_request = False  # галочка живёт одну ночь
             self._ai_mode = False
             if self.break_since is not None:
@@ -427,7 +433,7 @@ class Core:
         self._lock_shown = False
         self.lock_since = None
         self.report_open = False
-        self.unlock_from = self.unlock_until = self.wait_until = None
+        self.unlock_from = self.unlock_until = None  # ожидание кода не сбрасываем: иначе перевод часов его отменял бы
         self.ai_request = False
 
     # Режим «ИИ работает ночью»
@@ -491,7 +497,7 @@ class Core:
         if self._pending is not None and now >= self._pending[1]:
             self.s = self._pending[0]
             self._pending = None
-            ev.append(Event("settings_changed", now))
+            ev.append(Event("settings_changed", now, {"settings": settings_payload(self.s)}))
 
     def _next_morning(self, now: datetime, morning: str | None = None) -> datetime:
         at = datetime.combine(now.date(), time()) + _clock(morning or self.s.morning_time)
@@ -525,10 +531,13 @@ class Core:
         self.report_open = True
 
     def submit(self, now: datetime, wall: float, typed: str, secret: str | None) -> str:
-        """Введённый код: сначала флешка, потом резервный. '' — принят. Иначе причина: usb_limit, emergency_limit или wrong."""
+        """Введённый код: сначала флешка, потом резервный. '' — принят. Иначе причина: usb_off, emergency_off (способ выключен в настройках),
+        usb_limit, emergency_limit (попытки на эту ночь кончились) или wrong."""
         if not self._lock_shown:
             return "wrong"
         if secret and self._flash_matches(wall, typed, secret):
+            if self.s.flash_unlocks_per_night == 0:
+                return "usb_off"
             if self.flash_spent:
                 return "usb_limit"
             self.flash_used += 1
@@ -537,6 +546,8 @@ class Core:
             self._end_ai_mode(now, "unlock", self._events)
             return ""
         if self.wait_until is None and self._emergency_matches(typed):
+            if self.s.emergency_unlocks_per_night == 0:
+                return "emergency_off"
             if self.emergency_spent:
                 return "emergency_limit"
             self.emergency_used += 1
@@ -570,6 +581,7 @@ class Core:
     def restore_night(self, night_key: datetime, flash_used: int, emergency_used: int, accepted_at: datetime | None) -> None:
         """После перезапуска счётчики ночи и ожидание резервного кода берутся из журнала: перезапуск не даёт новых попыток."""
         self._night_key = night_key
+        self._counted_night = night_key
         self.flash_used = flash_used
         self.emergency_used = emergency_used
         if accepted_at is not None:
@@ -605,14 +617,30 @@ class Core:
             self._night_skip_until = self._next_morning(now, new.morning_time)
             self._events.append(Event("night_skip", now, {"until": self._night_skip_until.isoformat(timespec="minutes")}))
         if new == self.s:
-            self._pending = None
+            if first:  # первая настройка без изменений: журналу нужен снимок действующих настроек, иначе перезапуск его не найдёт
+                self.record_settings(now)
+            if self._pending is not None:  # отложенное отменили: файл вернули к действующему набору
+                self._pending = None
+                self._events.append(Event("settings_pending", now, {"settings": None}))
             return
         if first or self.s.apply_changes_now:
             self.s = new
             self._pending = None
-            self._events.append(Event("settings_changed", now))
+            self._events.append(Event("settings_changed", now, {"settings": settings_payload(new)}))
             return
-        self._pending = (new, self._next_morning(now))
+        until = self._next_morning(now)
+        self._pending = (new, until)
+        self._events.append(
+            Event("settings_pending", now, {"settings": settings_payload(new), "until": until.isoformat(timespec="minutes")})
+        )
+
+    def restore_pending(self, new: Settings, until: datetime) -> None:
+        """Отложенное изменение из журнала после перезапуска. Срок тот же, что был записан: перезапуск его не сдвигает."""
+        self._pending = (new, until)
+
+    def record_settings(self, now: datetime) -> None:
+        """Записывает в журнал действующие настройки. Нужно, когда журнал о них ещё не знает: первый запуск с журналом или обновление."""
+        self._events.append(Event("settings_changed", now, {"settings": settings_payload(self.s)}))
 
     @property
     def setup_open(self) -> bool:

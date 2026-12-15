@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import sqlite3
 import sys
+import traceback
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
@@ -11,12 +13,27 @@ from tkinter import messagebox
 
 from . import ai_watch, config, usbkey, winapi
 from .core import night_for
+from .failsafe import append_error_log
 from .runtime import Runtime
 from .storage import Storage
 from .tray import set_window_icon
 
 MUTEX_NORMAL = "Local\\antipererabotka-main"
 MUTEX_TEST = "Local\\antipererabotka-test"
+
+
+def open_storage(path: Path) -> Storage:
+    """Журнал нужен, но блокировка не должна пропадать из-за него: если файл не открылся, работаем в памяти и пишем причину."""
+    try:
+        return Storage(path)
+    except (sqlite3.Error, OSError) as exc:
+        append_error_log(path.parent, f"Журнал не открылся, события этого запуска не сохранятся на диск: {exc}")
+        return Storage(Path(":memory:"))
+
+
+def is_first_run(cfg_existed: bool, storage: Storage) -> bool:
+    """Первый запуск: файла настроек не было и журнал пуст. Файл, удалённый вручную, первым запуском не считаем: иначе настройка открыла бы обход ночи."""
+    return not cfg_existed and not storage.has_history()
 
 
 def make_usb_key(target: str, test: bool) -> int:
@@ -57,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
 
     data = config.data_dir(args.test)
     cfg_path = data / config.CONFIG_NAME
-    first_run = not cfg_path.exists()
+    cfg_existed = cfg_path.exists()  # раньше загрузки: та создаёт файл по умолчанию
     cfg, config_error = config.load_for_start(cfg_path, winapi.ui_language())  # новый файл — на языке Windows
     winapi.set_dpi_aware()
     winapi.set_error_mode()
@@ -65,7 +82,8 @@ def main(argv: list[str] | None = None) -> int:
     instance = winapi.single_instance(MUTEX_TEST if args.test else MUTEX_NORMAL)
     if instance is None:
         return 0
-    storage = Storage(data / config.DB_NAME)
+    storage = open_storage(data / config.DB_NAME)
+    first_run = is_first_run(cfg_existed, storage)
     root = tk.Tk()
     root.withdraw()
     set_window_icon(root)
@@ -91,7 +109,11 @@ def main(argv: list[str] | None = None) -> int:
         config_error=config_error,
         first_run=first_run and not args.test,
     )
-    runtime.start()
+    try:
+        runtime.start()
+    except Exception:
+        append_error_log(data, traceback.format_exc())  # без этого причина остаётся только в окне с ошибкой, которого нет у пользователя
+        raise
     if runtime.core.setup_open:
         runtime.open_settings()  # пока настройки не сохранены, программа не работает: окно открываем при каждом запуске
     try:

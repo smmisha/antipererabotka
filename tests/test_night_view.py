@@ -85,6 +85,33 @@ def test_both_spent_leave_one_line_and_no_codes():
     assert view["flash_label"] == view["flash_code"] == view["flash_timer"] == view["code"] == view["code_timer"] == ""
 
 
+def off_core(**limits):
+    core = Core(replace(LIMITS, **limits), NIGHT)
+    core.restore_night(datetime(2026, 10, 26, 1, 45), 0, 0, None)
+    core.tick(NIGHT, 0.0, 0, 1000.0)
+    return core
+
+
+def test_flash_switched_off_in_settings_is_not_called_spent():
+    view = night_view(off_core(flash_unlocks_per_night=0), SECRET)
+    assert view["flash_label"] == T["night_usb_off"]
+    assert view["flash_code"] == "" and view["flash_timer"] == ""
+    assert len(view["code"]) == 40  # экстренный код остаётся выходом
+
+
+def test_emergency_switched_off_in_settings_shows_no_code():
+    view = night_view(off_core(emergency_unlocks_per_night=0), SECRET)
+    assert view["code_label"] == T["night_emergency_off"]
+    assert view["code"] == "" and view["code_timer"] == ""
+    assert len(view["flash_code"]) == 40  # ключ на флешке остаётся выходом
+
+
+def test_every_night_message_has_a_text():
+    from app.runtime import NIGHT_MESSAGES
+
+    assert set(NIGHT_MESSAGES.values()) <= set(T)
+
+
 def test_the_last_accepted_emergency_code_still_shows_its_wait():
     view = night_view(locked_core(flash_used=2, emergency_used=1, accepted_at=NIGHT - timedelta(minutes=10)))
     assert view["wait"] == T["night_wait"].format(left="50:00")
