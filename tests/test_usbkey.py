@@ -55,6 +55,19 @@ def test_no_key_at_night_by_the_active_schedule(tmp_path, drive_z):
     assert drive_z == []
 
 
+def test_no_key_while_the_file_has_no_way_out(stick):
+    """Файл без выхода ночью (отредактирован руками): ключ не создаём и файл не трогаем, пока его не поправят."""
+    folder, cfg_path = stick
+    cfg_path.parent.mkdir(parents=True)
+    cfg_path.write_text('{"settings": {"emergency_unlocks_per_night": 0}}', encoding="utf-8")
+    before = cfg_path.read_bytes()
+    done, message = usbkey.create(str(folder), cfg_path, DAY, True)
+    assert done is False
+    assert "emergency_unlocks_per_night" in message
+    assert not (folder / winapi.KEY_FILE).exists()
+    assert cfg_path.read_bytes() == before
+
+
 def test_only_removable_drives(tmp_path, monkeypatch):
     monkeypatch.setattr(winapi, "removable_roots", lambda extra: set())
     done, message = usbkey.create("c:\\", tmp_path / config.CONFIG_NAME, DAY, False)

@@ -13,7 +13,7 @@ RU = {
     "break_drunk": "Вода выпита",
     "break_snooze": "Отложить на {minutes} минут",
     "report_title": "Отчёт перед сном",
-    "report_warning": "В {night} экран заблокируется. Сохрани работу и закрой всё.",
+    "report_warning": "В {night} экран заблокируется. Сохрани работу и закрой всё. Снять блокировку можно только ключом на флешке или экстренным кодом. Что из этого включено, сколько раз за ночь и после какого ожидания, написано в настройках.",
     "report_ok": "Понятно",
     "report_left": "До блокировки: {left}",
     "report_day": "За сегодня",
@@ -39,6 +39,8 @@ RU = {
     "night_code_timer": "Новый код через {left}",
     "night_limit_usb": "С флешкой на эту ночь разблокировки закончились",
     "night_limit_emergency": "Без флешки на эту ночь разблокировки закончились",
+    "night_usb_off": "С флешкой ночью разблокировок нет: отключено в настройках.",
+    "night_emergency_off": "Без флешки ночью разблокировок нет: отключено в настройках.",
     "night_no_unlocks": "На эту ночь разблокировки закончились. Ложись спать.",
     "warn_title": "Скоро блокировка",
     "warn_countdown": "Блокировка через {left}",
@@ -63,7 +65,8 @@ RU = {
     "first_run": (
         "Антипереработка не работает, пока вы не сохраните настройки. Сейчас откроется окно настроек.\n"
         "Перерыв на воду каждые {interval} мин активной работы. Отчёт в {report}, ночью экран блокируется с {night} до {morning}.\n\n"
-        "Это значения по умолчанию, мы их рекомендуем. Расписание выбираете вы."
+        "Это значения по умолчанию, их выбрал разработчик. Это не медицинская норма. Расписание выбираете вы.\n"
+        "Приложение рассчитано на взрослых от 18 лет. При хронических заболеваниях и беременности нагрузку и питьё согласуйте с врачом."
     ),
     "first_run_night": "Сейчас ночь. Ночная блокировка начнётся сразу, только если включено «сразу». Иначе эта ночь не блокируется.",
     "test_banner": "ТЕСТ",
@@ -109,6 +112,7 @@ RU = {
     "settings_error_number": "{field}: число от {lo} до {hi}",
     "settings_error_integer": "{field}: целое число от {lo} до {hi}",
     "settings_error_order": "Слишком мало времени между утром и отбоем: проверь время.",
+    "settings_error_no_exit": "Экстренные коды можно отключить, только если создан ключ на флешке и с флешкой разрешена хотя бы одна разблокировка. Иначе ночью не будет выхода.",
     "settings_file_broken": "Файл настроек повреждён: {error}",
     "settings_replace_broken": "Заменить файл (копия в config.json.bak)",
     "settings_save_failed": "Не удалось сохранить: {error}",
@@ -128,7 +132,7 @@ UK = {
     "break_drunk": "Вода випита",
     "break_snooze": "Відкласти на {minutes} хв",
     "report_title": "Звіт перед сном",
-    "report_warning": "О {night} екран заблокується. Збережи роботу і закрий усе.",
+    "report_warning": "О {night} екран заблокується. Збережи роботу і закрий усе. Зняти блокування можна лише ключем на флешці або екстреним кодом. Що з цього увімкнено, скільки разів за ніч і після якого очікування, написано в налаштуваннях.",
     "report_ok": "Зрозуміло",
     "report_left": "До блокування: {left}",
     "report_day": "За сьогодні",
@@ -154,6 +158,8 @@ UK = {
     "night_code_timer": "Новий код через {left}",
     "night_limit_usb": "З флешкою на цю ніч розблокування закінчилися",
     "night_limit_emergency": "Без флешки на цю ніч розблокування закінчилися",
+    "night_usb_off": "З флешкою вночі розблокувань немає: вимкнено в налаштуваннях.",
+    "night_emergency_off": "Без флешки вночі розблокувань немає: вимкнено в налаштуваннях.",
     "night_no_unlocks": "На цю ніч розблокування закінчилися. Лягай спати.",
     "warn_title": "Скоро блокування",
     "warn_countdown": "Блокування через {left}",
@@ -178,7 +184,8 @@ UK = {
     "first_run": (
         "Антипереробка не працює, поки ви не збережете налаштування. Зараз відкриється вікно налаштувань.\n"
         "Перерва на воду кожні {interval} хв активної роботи. Звіт о {report}, уночі екран блокується з {night} до {morning}.\n\n"
-        "Це значення за замовчуванням, ми їх рекомендуємо. Розклад обираєте ви."
+        "Це значення за замовчуванням, їх обрав розробник. Це не медична норма. Розклад обираєте ви.\n"
+        "Програма розрахована на дорослих від 18 років. За хронічних захворювань і під час вагітності навантаження та пиття узгодьте з лікарем."
     ),
     "first_run_night": "Зараз ніч. Нічне блокування почнеться одразу, лише якщо ввімкнено «одразу». Інакше ця ніч не блокується.",
     "test_banner": "ТЕСТ",
@@ -224,6 +231,7 @@ UK = {
     "settings_error_number": "{field}: число від {lo} до {hi}",
     "settings_error_integer": "{field}: ціле число від {lo} до {hi}",
     "settings_error_order": "Замало часу між ранком і відбоєм: перевір час.",
+    "settings_error_no_exit": "Екстренні коди можна вимкнути, лише якщо створено ключ на флешці і з флешкою дозволено хоча б одне розблокування. Інакше вночі не буде виходу.",
     "settings_file_broken": "Файл налаштувань пошкоджений: {error}",
     "settings_replace_broken": "Замінити файл (копія в config.json.bak)",
     "settings_save_failed": "Не вдалося зберегти: {error}",
@@ -243,7 +251,7 @@ EN = {
     "break_drunk": "I drank water",
     "break_snooze": "Snooze for {minutes} min",
     "report_title": "Bedtime report",
-    "report_warning": "The screen locks at {night}. Save your work and close everything.",
+    "report_warning": "The screen locks at {night}. Save your work and close everything. The lock can be lifted only with the USB key or an emergency code. Which of them is enabled, how many times per night, and after what wait, is set in the settings.",
     "report_ok": "Got it",
     "report_left": "Locks in {left}",
     "report_day": "Today",
@@ -269,6 +277,8 @@ EN = {
     "night_code_timer": "New code in {left}",
     "night_limit_usb": "No more USB key unlocks tonight",
     "night_limit_emergency": "No more unlocks without the USB key tonight",
+    "night_usb_off": "No unlocks with the USB key at night: turned off in settings.",
+    "night_emergency_off": "No unlocks without the USB key at night: turned off in settings.",
     "night_no_unlocks": "No unlocks left tonight. Go to sleep.",
     "warn_title": "Locking soon",
     "warn_countdown": "Locks in {left}",
@@ -293,7 +303,8 @@ EN = {
     "first_run": (
         "Anti-Overwork does not work until you save the settings. The settings window opens now.\n"
         "A water break every {interval} min of active work. Report at {report}; at night the screen locks from {night} to {morning}.\n\n"
-        "These are the default values, and we recommend them. The schedule is yours to choose."
+        "These are the default values, chosen by the developer. They are not a medical norm. The schedule is yours to choose.\n"
+        "The app is for adults aged 18 and over. With chronic conditions or during pregnancy, agree the amount of fluid and activity with a doctor."
     ),
     "first_run_night": "It is night now. The night lock starts right away only if “right away” is on. Otherwise this night is not locked.",
     "test_banner": "TEST",
@@ -339,6 +350,7 @@ EN = {
     "settings_error_number": "{field}: a number from {lo} to {hi}",
     "settings_error_integer": "{field}: a whole number from {lo} to {hi}",
     "settings_error_order": "Too little time between morning and bedtime: check the times.",
+    "settings_error_no_exit": "Emergency codes can be turned off only when a USB key is created and at least one unlock with the USB key is allowed. Otherwise there is no way out at night.",
     "settings_file_broken": "The settings file is damaged: {error}",
     "settings_replace_broken": "Replace the file (copy kept as config.json.bak)",
     "settings_save_failed": "Could not save: {error}",
@@ -358,10 +370,14 @@ OLD_RU_TEXTS = {
     "break_wait_present": ("Вы у экрана: таймер стоит. Отойдите, осталось {sec} с",),
     "stat_water": ("Вода выпита: {n} раз",),
     "tray_settings": ("Открыть настройки",),
+    "report_warning": ("В {night} экран заблокируется. Сохрани работу и закрой всё.",),
     "first_run": (
         "Перерыв на воду каждые {interval} мин активной работы.\n"
         "Отчёт в {report}, блокировка в {night}, утро в {morning}.\n\n"
         "USB-ключ создаётся командой:\n"
         "python -m app --make-usb-key E:",
+        "Антипереработка не работает, пока вы не сохраните настройки. Сейчас откроется окно настроек.\n"
+        "Перерыв на воду каждые {interval} мин активной работы. Отчёт в {report}, ночью экран блокируется с {night} до {morning}.\n\n"
+        "Это значения по умолчанию, мы их рекомендуем. Расписание выбираете вы.",
     ),
 }

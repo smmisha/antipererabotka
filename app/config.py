@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import string
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
@@ -26,10 +27,10 @@ RANGES = {
     "idle_reset_min": (1, 60),
     "active_gap_s": (10, 600),
     "sleep_after_min": (1, 120),
-    "emergency_wait_min": (1, 60),
-    "unlock_min": (1, 120),
+    "emergency_wait_min": (0, 60),  # 0: код разблокирует сразу
+    "unlock_min": (1, 120),  # меньше минуты разблокировка не открывает доступ
     "usb_unlock_min": (1, 120),
-    "flash_code_period_min": (1, 10),
+    "flash_code_period_min": (1, 10),  # период кода: на нём делится время, 0 невозможен
     "emergency_code_period_min": (1, 10),
     "warn_before_lock_s": (60, 600),
     "ai_quiet_min": (1, 60),
@@ -40,8 +41,8 @@ RANGES = {
 INT_RANGES = {
     "emergency_len": (8, 80),
     "flash_code_len": (8, 80),
-    "flash_unlocks_per_night": (1, 50),
-    "emergency_unlocks_per_night": (1, 50),
+    "flash_unlocks_per_night": (0, 50),  # 0: флешка ночью не разблокирует
+    "emergency_unlocks_per_night": (0, 50),  # 0 только при ключе на флешке, см. night_exit
 }
 BOOL_FIELDS = ("ai_mode_enabled", "break_presence", "apply_changes_now")
 AI_PROCESSES_MAX = 20
@@ -196,6 +197,53 @@ def validate(s: Settings) -> Settings:
     return s
 
 
+def night_exit(s: Settings, has_key: bool) -> bool:
+    """Ночью всегда есть выход (PROMPT.md): экстренные коды, или флешка с созданным ключом и хотя бы одной разблокировкой."""
+    return s.emergency_unlocks_per_night >= 1 or (has_key and s.flash_unlocks_per_night >= 1)
+
+
+def settings_payload(s: Settings) -> dict:
+    """Настройки для журнала: как в файле, без режима теста (его задаёт запуск, а не файл)."""
+    return {k: v for k, v in asdict(s).items() if k != "test_mode"}
+
+
+def settings_from_payload(data, has_key: bool) -> Settings:
+    """Настройки из журнала с теми же проверками, что у файла. Неверные значения и ночь без выхода дают ConfigError."""
+    s = Settings(**_check_settings(data))
+    if not night_exit(s, has_key):
+        raise ConfigError("ночью нет выхода: экстренные коды на 0, а ключа нет")
+    return s
+
+
+# Тексты, которые приложение подставляет через format (вызовы в app/*.py). Скобки и подстановки проверяются только в них:
+# остальные тексты выводятся как есть, и в них скобки допустимы. Новый format-вызов добавлять сюда; тест это проверяет.
+FORMATTED_TEXTS = frozenset({
+    "first_run", "settings_file_broken", "settings_save_failed", "settings_saved_later", "settings_apply_note",
+    "settings_clock", "settings_default", "settings_error_order", "settings_error_no_exit", "settings_error_time",
+    "settings_error_integer", "settings_error_number", "usb_write_failed", "usb_night", "usb_config_broken",
+    "usb_not_removable", "usb_done", "break_wait_present", "break_wait", "break_snooze", "ai_dark", "ai_detected",
+    "night_title", "night_now", "night_wait", "night_code_timer", "flash_timer", "warn_countdown", "report_warning",
+    "report_left", "stat_active", "stat_water", "stat_snoozed", "stat_longest", "stat_emergency", "stat_usb",
+    "stat_bypass", "stat_restart", "stat_ai", "tray_night", "tray_break",
+})
+
+
+def _placeholders(text: str) -> set[str] | None:
+    """Имена подстановок вида {имя}. None — запись неверная: незакрытая скобка, пустая или позиционная подстановка, формат, преобразование."""
+    names: set[str] = set()
+    try:
+        parts = list(string.Formatter().parse(text))
+    except ValueError:
+        return None
+    for _, field, spec, conversion in parts:
+        if field is None:
+            continue
+        if not field.isidentifier() or spec or conversion:
+            return None
+        names.add(field)
+    return names
+
+
 def _check_texts(section, language: str) -> dict:
     name = text_section(language)
     if not isinstance(section, dict):
@@ -206,6 +254,13 @@ def _check_texts(section, language: str) -> dict:
             continue  # неизвестные ключи игнорируем
         if not isinstance(value, str):
             raise ConfigError(f"{name}: текст {key} должен быть строкой")
+        if key in FORMATTED_TEXTS:
+            allowed = _placeholders(TEXTS[language][key]) or set()
+            names = _placeholders(value)
+            if names is None or not names <= allowed:
+                # Окно подставляет только свои значения: чужое имя или битая скобка сломали бы показ экрана (KeyError или ValueError)
+                listed = ", ".join("{" + n + "}" for n in sorted(allowed)) or "нет"
+                raise ConfigError(f"{name}: в тексте {key} допустимы подстановки: {listed}")
         texts[key] = value
     return texts
 
@@ -224,7 +279,7 @@ def _own_edits(section, language: str) -> dict:
 
 def load(path: Path) -> Config:
     """Читает config.json и проверяет значения. Неверный файл даёт ConfigError, и ничего не применяется."""
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw = json.loads(path.read_text(encoding="utf-8-sig"))  # BOM, который дописывает PowerShell 5.1, не ошибка
     if not isinstance(raw, dict):
         raise ConfigError("корень файла должен быть объектом")
     values = _check_settings(raw.get("settings", {}))
@@ -236,11 +291,14 @@ def load(path: Path) -> Config:
     usb = raw.get("usb_key_sha256", "")
     if not isinstance(usb, str):
         raise ConfigError("usb_key_sha256 должен быть строкой")
-    return Config(Settings(**values), checked[language], usb, language, own)
+    settings = Settings(**values)
+    if not night_exit(settings, bool(usb)):
+        raise ConfigError("emergency_unlocks_per_night 0 — только при ключе на флешке и flash_unlocks_per_night больше 0: иначе ночью нет выхода")
+    return Config(settings, checked[language], usb, language, own)
 
 
 def save(path: Path, cfg: Config) -> None:
-    settings = {k: v for k, v in asdict(cfg.settings).items() if k != "test_mode"}
+    settings = settings_payload(cfg.settings)
     sections = {}
     for lang in TEXTS:  # пустой раздел не пишем: без него тексты берутся из texts.py
         edits = _own_edits(cfg.own_texts.get(text_section(lang), {}), lang)

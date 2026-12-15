@@ -11,7 +11,7 @@ from app.texts import RU
 
 def test_every_field_and_error_has_a_text():
     keys = [title for title, _ in SECTIONS] + [field.label for field in FIELDS.values()]
-    keys += ["settings_error_time", "settings_error_number", "settings_error_integer", "settings_error_order"]
+    keys += ["settings_error_time", "settings_error_number", "settings_error_integer", "settings_error_order", "settings_error_no_exit"]
     assert [key for key in keys if key not in RU] == []
 
 
@@ -68,6 +68,30 @@ def test_schedule_follows_bedtime(edits, report, reminder, night, morning, cap):
 def test_cap_before_morning_keeps_its_distance_from_bedtime():
     new = apply_form({"night_time": "23:00", "morning_time": "07:00"}, Settings(ai_cap_time="04:00"))
     assert new.ai_cap_time == "01:00"  # 04:00 было через 2 часа после отбоя в 02:00
+
+
+def test_zero_is_accepted_where_it_switches_a_way_off():
+    new = apply_form({"flash_unlocks_per_night": "0", "emergency_wait_min": "0"}, Settings())
+    assert (new.flash_unlocks_per_night, new.emergency_wait_min) == (0, 0)
+    assert type(new.flash_unlocks_per_night) is int
+    assert form_values(new)["flash_unlocks_per_night"] == "0"  # в окне показываем 0, а не пустое поле
+
+
+def test_emergency_codes_can_be_zero_only_with_a_usb_key_and_a_flash_unlock():
+    with pytest.raises(FormError) as caught:  # без ключа ночью не будет выхода
+        apply_form({"emergency_unlocks_per_night": "0"}, Settings())
+    assert caught.value.key == "settings_error_no_exit"
+    assert apply_form({"emergency_unlocks_per_night": "0"}, Settings(), has_key=True).emergency_unlocks_per_night == 0
+    with pytest.raises(FormError) as caught:  # ключ есть, но и флешке 0 раз
+        apply_form({"emergency_unlocks_per_night": "0", "flash_unlocks_per_night": "0"}, Settings(), has_key=True)
+    assert caught.value.key == "settings_error_no_exit"
+
+
+@pytest.mark.parametrize("edits", [{"unlock_min": "0"}, {"usb_unlock_min": "0"}])
+def test_unlock_minutes_still_start_at_one(edits):
+    with pytest.raises(FormError) as caught:
+        apply_form(edits, Settings())
+    assert caught.value.key == "settings_error_number"
 
 
 @pytest.mark.parametrize(

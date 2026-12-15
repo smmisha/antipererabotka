@@ -77,10 +77,20 @@ class Storage:
         """События перечисленных видов, начиная с since. Нужны, чтобы после перезапуска вернуть счётчики ночи."""
         marks = ", ".join("?" for _ in kinds)
         rows = self.db.execute(
-            f"SELECT ts, kind, payload FROM events WHERE ts >= ? AND kind IN ({marks}) ORDER BY ts, id",
+            f"SELECT ts, kind, payload FROM events WHERE ts >= ? AND kind IN ({marks}) ORDER BY id",
             (_ts(since), *kinds),
         ).fetchall()
-        return [(datetime.fromisoformat(ts), kind, json.loads(payload)) for ts, kind, payload in rows]
+        out = []
+        for ts, kind, payload in rows:  # порядок записи, а не времени: после отката часов время идёт назад
+            try:
+                out.append((datetime.fromisoformat(ts), kind, json.loads(payload)))
+            except ValueError:  # повреждённая строка не должна мешать запуску
+                continue
+        return out
+
+    def has_history(self) -> bool:
+        """Был ли в журнале хоть один запуск или событие. По этому отличаем первый запуск от удаления config.json."""
+        return self.db.execute("SELECT 1 FROM events LIMIT 1").fetchone() is not None
 
     def add_active(self, at: datetime, secs: float) -> None:
         if secs <= 0:

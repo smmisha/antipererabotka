@@ -194,7 +194,7 @@ All data stays on your computer. The app does not connect to the internet.
 - Ночная блокировка по умолчанию идёт с 02:00 до 08:00. Время отбоя меняется в настройках: «Отбой: экран блокируется в». Время, когда блокировка снимается, задаётся в поле «Утро: блокировка снимается в».
 - По умолчанию изменения расписания и лимитов вступают утром, в 08:00 (время «Утро»). Галочка «Менять расписание и лимиты сразу, а не утром» сама вступает утром; после этого изменения применяются сразу.
 - Первое сохранение настроек применяется сразу: перерывы начинаются после «Сохранить». Если при нём эта галочка не стоит, ночная блокировка не включится до ближайшего утра.
-- Ожидание после экстренного кода по умолчанию 1 минута. В настройках («Ожидание после кода, мин») его можно задать от 1 до 60 минут.
+- Ожидание после экстренного кода по умолчанию 1 минута. В настройках («Ожидание после кода, мин») его можно задать от 0 до 60 минут (0 — код работает сразу).
 
 ### Українська (uk-UA)
 
@@ -202,7 +202,7 @@ All data stays on your computer. The app does not connect to the internet.
 - Нічне блокування за замовчуванням триває з 02:00 до 08:00. Час відбою змінюється в налаштуваннях: «Відбій: екран блокується о». Час, коли блокування знімається, задається в полі «Ранок: блокування знімається о».
 - За замовчуванням зміни розкладу і лімітів набувають чинності вранці, о 08:00 (час «Ранок»). Позначка «Змінювати розклад і ліміти одразу, а не вранці» сама набуває чинності вранці; після цього зміни застосовуються одразу.
 - Перше збереження налаштувань застосовується одразу: перерви починаються після «Зберегти». Якщо при ньому ця позначка не стоїть, нічне блокування не ввімкнеться до найближчого ранку.
-- Очікування після екстреного коду за замовчуванням 1 хвилина. У налаштуваннях («Очікування після коду, хв») його можна задати від 1 до 60 хвилин.
+- Очікування після екстреного коду за замовчуванням 1 хвилина. У налаштуваннях («Очікування після коду, хв») його можна задати від 0 до 60 хвилин (0 — код працює одразу).
 
 ### English (en-US)
 
@@ -210,4 +210,4 @@ All data stays on your computer. The app does not connect to the internet.
 - By default, the night lock runs from 02:00 to 08:00. Change the bedtime in the settings ("Bedtime: the screen locks at") and the morning time, when the lock ends, in "Morning: the lock ends at".
 - By default, schedule and limit changes take effect in the morning, at 08:00 (the "Morning" time). The option "Change the schedule and limits right away, not in the morning" takes effect in the morning too; after that, changes apply right away.
 - The first save applies at once: breaks start after you press Save. If this option is off at that first save, the night lock does not start until the nearest morning.
-- The wait after an emergency code is 1 minute by default. In the settings ("Wait after the code, min") you can set it from 1 to 60 minutes.
+- The wait after an emergency code is 1 minute by default. In the settings ("Wait after the code, min") you can set it from 0 to 60 minutes (0 means the code works at once).

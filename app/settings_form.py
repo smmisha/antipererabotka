@@ -90,8 +90,9 @@ def form_values(s: Settings) -> dict:
     return values
 
 
-def apply_form(edits: dict, current: Settings) -> Settings:
-    """Только изменённые поля поверх current: остальное остаётся точным значением из файла. Неверное значение — FormError."""
+def apply_form(edits: dict, current: Settings, has_key: bool = False) -> Settings:
+    """Только изменённые поля поверх current: остальное остаётся точным значением из файла. Неверное значение — FormError.
+    has_key — создан ли ключ на флешке: без него экстренные коды отключить нельзя (ночью не будет выхода)."""
     parsed = {name: _parse(FIELDS[name], value) for name, value in edits.items()}
     if "break_length_min" in parsed:
         parsed["break_min_lock_s"] = round(parsed.pop("break_length_min") * 60)
@@ -99,9 +100,12 @@ def apply_form(edits: dict, current: Settings) -> Settings:
         parsed.update(_night_schedule(current, parsed))
         parsed.pop("report_before_min", None)
     try:
-        return config.validate(replace(current, **parsed))
+        new = config.validate(replace(current, **parsed))
     except config.ConfigError as exc:  # пределы полей уже проверены: остаётся только порядок времени
         raise FormError("settings_error_order") from exc
+    if not config.night_exit(new, has_key):
+        raise FormError("settings_error_no_exit")
+    return new
 
 
 def _parse(field: Field, value):
