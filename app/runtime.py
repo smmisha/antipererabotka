@@ -9,7 +9,7 @@ import shutil
 import time
 import tkinter as tk
 import traceback
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import ai_watch, config, presence, report, settings_form, usbkey, winapi
@@ -50,6 +50,11 @@ def _utc_offset(now: datetime) -> str:
     minutes = round(now.astimezone().utcoffset().total_seconds() / 60)
     hours, rest = divmod(abs(minutes), 60)
     return f"UTC{'+' if minutes >= 0 else '-'}{hours}" + (f":{rest:02d}" if rest else "")
+
+
+def _utc_now() -> datetime:
+    """Текущее время по UTC, наивное: смена местных часов его не сдвигает."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 class Runtime:
@@ -116,9 +121,9 @@ class Runtime:
         self._zone: str | None = None  # часовой пояс, по которому сейчас идёт расписание
 
     def start(self) -> None:
+        self._zone = self._start_zone()  # раньше часов: фиксация пояса меняет местное время
         now = datetime.now()
         s = self.settings
-        self._zone = winapi.time_zone()
         events = [
             Event("app_start", now, {"test": self.test}),
             Event(
@@ -170,7 +175,8 @@ class Runtime:
         flash = emergency = 0
         accepted_at = None
         last_unlock = None  # (начало, способ) последней разблокировки ночи: её окно могло ещё не кончиться
-        for at, kind, payload in self.storage.events_since(NIGHT_CODE_KINDS, night.report):
+        floor = self.storage.zone_change_id()  # записи до смены пояса записаны по прежним часам: другой ночи они не принадлежат
+        for at, kind, payload in self.storage.events_since(NIGHT_CODE_KINDS, night.report, floor):
             method = payload.get("method")
             if kind == "unlock":
                 last_unlock = (at, method)
@@ -256,18 +262,64 @@ class Runtime:
         self._sync_ui(now)
         self._persist(now)
 
-    def _follow_time_zone(self) -> None:
-        """Python помнит часовой пояс с запуска. Пояс в Windows сменили — перечитываем, но не посреди ночи:
-        иначе смена пояса снимала бы ночную блокировку. Тогда новый пояс начнёт действовать утром по прежнему."""
+    def _start_zone(self) -> str:
+        """Пояс, по которому пойдёт расписание. Журнал помнит пояс прошлого запуска. Если пояс сменили, пока программы не было:
+        днём он вступает сразу; ночью — утром по прежнему поясу, а до того часы фиксируем на его смещении."""
         zone = winapi.time_zone()
-        if not zone or zone == self._zone:
+        old = self.storage.last_zone()
+        if not zone or not old or zone == old:
+            return zone
+        if not self.test:
+            utc = _utc_now()
+            offset = winapi.zone_offset_s(old, utc)
+            if offset is not None and self._night_on(utc + timedelta(seconds=offset)) and self._api_matches_clock(zone):
+                winapi.hold_time_zone(offset)
+                return old
+        self.storage.log([Event("timezone_changed", datetime.now(), {"from": old, "to": zone})])
+        return zone
+
+    def _night_on(self, clock: datetime) -> bool:
+        """Ночь ли по этим часам. Настройки берём те, с которыми запустится ядро."""
+        return self._core_for_start(clock, setup_open=False).in_night(clock)
+
+    @staticmethod
+    def _api_matches_clock(zone: str) -> bool:
+        """Часы C уже на поясе Windows. Фиксируем, только если API даёт для него то же смещение с допуском в минуту: иначе API ненадёжен.
+        UTC и местное время читаем подряд: между чтениями проходят доли секунды."""
+        utc = _utc_now()
+        clock = datetime.now()
+        api = winapi.zone_offset_s(zone, utc)
+        return api is not None and abs(api - (clock - utc).total_seconds()) <= 60
+
+    def _follow_time_zone(self) -> None:
+        """Python держит пояс, прочитанный при запуске. Пояс в Windows сменили: ночью перечитываем только утром по прежнему поясу,
+        днём сразу. Так смена пояса не сдвигает и не снимает ночную блокировку."""
+        zone = winapi.time_zone()
+        if not zone:
             return
-        if self._zone:
-            if self.core.in_night(datetime.now()):  # часы пока ещё по прежнему поясу
-                return
-            winapi.refresh_time_zone()
-            self.storage.log([Event("timezone_changed", datetime.now(), {"from": self._zone, "to": zone})])
+        if zone == self._zone:  # пояс вернули: фиксацию часов снимаем
+            if winapi.held_time_zone() is not None:
+                winapi.refresh_time_zone()
+            return
+        if not self._zone:  # прежний пояс не был прочитан: переходить не от чего
+            self._zone = zone
+            return
+        if self.core.in_night(datetime.now()):  # часы пока ещё по прежнему поясу
+            self._follow_held_offset()
+            return
+        winapi.refresh_time_zone()
+        self.storage.log([Event("timezone_changed", datetime.now(), {"from": self._zone, "to": zone})])
         self._zone = zone
+        self.core.zone_changed()
+
+    def _follow_held_offset(self) -> None:
+        """Пока часы зафиксированы на прежнем поясе, его переход на летнее время переносим в фиксацию."""
+        held = winapi.held_time_zone()
+        if held is None:
+            return  # библиотека C сама применяет правила перехода прежнего пояса
+        offset = winapi.zone_offset_s(self._zone, _utc_now())
+        if offset is not None and offset != held:
+            winapi.hold_time_zone(offset)
 
     def _keep_awake(self) -> None:
         """В режиме «ИИ» Windows сама не засыпает. Экран гасить можно: это не запрещено."""

@@ -166,7 +166,7 @@ class Core:
         self._lock_shown = False
         self._slept = False
         self._night_key: datetime | None = None
-        self._counted_night: datetime | None = None  # ночь, за которую попытки уже посчитаны: возврат в неё после перевода часов их не обнуляет
+        self._counted_night: datetime | None = None  # ночь, за которую попытки уже посчитаны: возврат в неё после перевода часов их не обнуляет (смена пояса — исключение, см. zone_changed)
         self._night_started = False
         self._report_for: datetime | None = None
         self._reminder_for: datetime | None = None
@@ -349,7 +349,7 @@ class Core:
             self._night_key = night.report
             self._night_started = False
             self._slept = False
-            if night.report != self._counted_night:  # та же ночь после перевода часов: попытки и ожидание сохраняем
+            if night.report != self._counted_night:  # та же ночь после перевода часов: попытки и ожидание сохраняем (после смены пояса _counted_night сброшен, см. zone_changed)
                 self._counted_night = night.report
                 self.flash_used = 0
                 self.emergency_used = 0
@@ -586,6 +586,12 @@ class Core:
         self.emergency_used = emergency_used
         if accepted_at is not None:
             self.wait_until = accepted_at + timedelta(minutes=self.s.emergency_wait_min)
+
+    def zone_changed(self) -> None:
+        """Пояс сменили утром или днём. Ночь по новым часам считается новой: попытки начинаются заново, как и в журнале после смены."""
+        self._counted_night = None
+        self.flash_used = 0
+        self.emergency_used = 0
 
     def restore_unlock(self, start: datetime, method: str, now: datetime) -> None:
         """Разблокировка, которая ещё идёт после перезапуска, продолжается до своего конца. Окно берём из журнала, новое событие не пишем."""
