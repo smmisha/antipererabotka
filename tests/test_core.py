@@ -616,6 +616,20 @@ def test_report_is_closed_when_the_night_lock_appears():
     assert not core.report_open
 
 
+def test_report_opened_during_an_unlock_closes_when_the_lock_returns():
+    core = Core(replace(NORMAL, emergency_wait_min=0, unlock_min=30), datetime(2026, 10, 26, 3, 0))  # шаги ниже считают от 30 минут
+    t = Ticker(core, datetime(2026, 10, 26, 3, 0))
+    assert core.submit(t.now, t.wall, core.emergency_code, None) == ""
+    t.run(1)
+    assert not core.lock_visible
+    core.open_report()  # статистику открыли из трея во время разблокировки
+    t.run(30 * 60 - 1)
+    assert core.report_open and not core.lock_visible
+    t.run(1)  # разблокировка кончилась: блокировка вернулась
+    assert core.lock_visible
+    assert not core.report_open
+
+
 def test_night_that_starts_before_midnight():
     s = replace(NORMAL, report_time="23:15", reminder_time="23:25", night_time="23:30", morning_time="07:30")
     core = Core(s, datetime(2026, 10, 25, 12, 0))

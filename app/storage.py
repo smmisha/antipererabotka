@@ -71,7 +71,18 @@ class Storage:
             "SELECT ts, kind, payload FROM events WHERE ts >= ? AND ts < ? ORDER BY ts, id",
             (_ts(start), _ts(end)),
         ).fetchall()
-        return [(datetime.fromisoformat(ts), kind, json.loads(payload)) for ts, kind, payload in rows]
+        out = []
+        for ts, kind, payload in rows:  # строка без читаемого времени не попадает ни в один день: пропускаем, как в events_since
+            try:
+                when = datetime.fromisoformat(ts)
+            except ValueError:
+                continue
+            try:
+                data = json.loads(payload)
+            except ValueError:
+                data = None  # событие произошло и учитывается, а данные пустые
+            out.append((when, kind, data if isinstance(data, dict) else {}))  # отчёт читает данные через get: не-объект заменяем пустым словарём
+        return out
 
     def events_since(self, kinds: tuple[str, ...], since: datetime, after_id: int = 0) -> list[tuple[datetime, str, dict]]:
         """События перечисленных видов, начиная с since. Нужны, чтобы после перезапуска вернуть счётчики ночи.

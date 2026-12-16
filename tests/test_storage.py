@@ -74,3 +74,47 @@ def test_week_splits_activity_by_logical_day(tmp_path):
     days = dict(week(db, date(2026, 10, 25), Settings(), days=2))
     assert days == {date(2026, 10, 24): 0.0, date(2026, 10, 25): 1.5}
     db.close()
+
+
+def test_events_drop_only_rows_without_a_readable_time(tmp_path):
+    db = make_store(tmp_path)
+    db.log([Event("water_drunk", datetime(2026, 10, 25, 11, 0), {"stretch_s": 3600})])
+    db.db.executemany(
+        "INSERT INTO events (ts, kind, payload) VALUES (?, ?, ?)",
+        [
+            ("2026-10-25T12:0x:00", "water_drunk", "{}"),  # дата не читается: день неизвестен, строка пропускается
+            ("2026-10-25T13:00:00", "unlock", "{не json"),  # JSON не читается: событие учитывается с пустыми данными
+            ("2026-10-25T14:00:00", "idle_break", "[]"),  # JSON читается, но данные не объект: то же самое
+            ("2026-10-25T15:00:00", "unlock", "null"),  # null тоже не объект
+        ],
+    )
+    db.db.commit()
+    rows = db.events(datetime(2026, 10, 25, 8, 0), datetime(2026, 10, 26, 2, 0))
+    assert rows == [
+        (datetime(2026, 10, 25, 11, 0), "water_drunk", {"stretch_s": 3600}),
+        (datetime(2026, 10, 25, 13, 0), "unlock", {}),
+        (datetime(2026, 10, 25, 14, 0), "idle_break", {}),
+        (datetime(2026, 10, 25, 15, 0), "unlock", {}),
+    ]
+    db.close()
+
+
+def test_summary_counts_the_rest_when_one_row_is_damaged(tmp_path):
+    db = make_store(tmp_path)
+    db.log([Event("water_drunk", datetime(2026, 10, 25, 10, 0), {"stretch_s": 3600})])
+    db.db.execute("INSERT INTO events (ts, kind, payload) VALUES (?, ?, ?)", ("2026-10-25T11:0x:00", "water_drunk", "{}"))
+    db.db.commit()
+    assert summary(db, date(2026, 10, 25), Settings()).water == 1
+    db.close()
+
+
+def test_summary_counts_bypass_and_clock_rows_with_damaged_payload(tmp_path):
+    db = make_store(tmp_path)
+    db.db.executemany(
+        "INSERT INTO events (ts, kind, payload) VALUES (?, ?, ?)",
+        [("2026-10-25T12:00:00", "bypass", "[]"), ("2026-10-25T13:00:00", "clock_change", "null")],
+    )
+    db.db.commit()
+    s = summary(db, date(2026, 10, 25), Settings())
+    assert (s.bypass, s.clock) == (1, 1)  # испорченные данные не должны прятать сам факт обхода или смены часов
+    db.close()
