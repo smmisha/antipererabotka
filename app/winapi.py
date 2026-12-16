@@ -8,6 +8,7 @@ import subprocess
 import threading
 import winreg
 from ctypes import wintypes
+from datetime import datetime
 from pathlib import Path
 
 from . import ai_watch
@@ -103,6 +104,8 @@ class _TIME_ZONE(ctypes.Structure):  # DYNAMIC_TIME_ZONE_INFORMATION
 
 kernel32.GetDynamicTimeZoneInformation.restype = wintypes.DWORD
 kernel32.GetDynamicTimeZoneInformation.argtypes = [ctypes.POINTER(_TIME_ZONE)]
+kernel32.SystemTimeToTzSpecificLocalTimeEx.restype = wintypes.BOOL
+kernel32.SystemTimeToTzSpecificLocalTimeEx.argtypes = [ctypes.POINTER(_TIME_ZONE), ctypes.POINTER(_SYSTEMTIME), ctypes.POINTER(_SYSTEMTIME)]
 
 SEM_FAILCRITICALERRORS = 0x0001
 SEM_NOOPENFILEERRORBOX = 0x8000
@@ -150,17 +153,71 @@ def ui_language() -> str:
     return UI_LANGUAGES.get(kernel32.GetUserDefaultUILanguage() & 0x3FF, "en")
 
 
+NO_DST_SUFFIX = " без перехода на летнее время"
+_TZ_HOLD: dict = {}  # пока часы зафиксированы: прежнее значение TZ и смещение
+
+
 def time_zone() -> str:
     """Выбранный в Windows часовой пояс. Переход на летнее время его не меняет. Пустая строка — узнать не удалось."""
     info = _TIME_ZONE()
     if kernel32.GetDynamicTimeZoneInformation(ctypes.byref(info)) == TIME_ZONE_ID_INVALID:
         return ""
-    return info.TimeZoneKeyName + (" без перехода на летнее время" if info.DynamicDaylightTimeDisabled else "")
+    return info.TimeZoneKeyName + (NO_DST_SUFFIX if info.DynamicDaylightTimeDisabled else "")
+
+
+def zone_offset_s(zone: str, at_utc: datetime) -> int | None:
+    """Смещение пояса от UTC в момент at_utc (наивное UTC), в секундах, по правилам Windows. None — пояс неизвестен,
+    имя слишком длинное или пояс без перехода на летнее время: API его флаг не учитывает, такое смещение не считаем."""
+    if not zone or len(zone) > 127 or zone.endswith(NO_DST_SUFFIX):
+        return None
+    at_utc = at_utc.replace(microsecond=0)  # SYSTEMTIME хранит целые секунды; дробная часть съедала бы секунду смещения
+    info = _TIME_ZONE()
+    utc = _SYSTEMTIME(at_utc.year, at_utc.month, at_utc.isoweekday() % 7, at_utc.day, at_utc.hour, at_utc.minute, at_utc.second)
+    local = _SYSTEMTIME()
+    try:
+        info.TimeZoneKeyName = zone
+        ok = kernel32.SystemTimeToTzSpecificLocalTimeEx(ctypes.byref(info), ctypes.byref(utc), ctypes.byref(local))
+    except (TypeError, ValueError, ctypes.ArgumentError):
+        return None
+    if not ok:
+        return None
+    shown = datetime(local.year, local.month, local.day, local.hour, local.minute, local.second)
+    return round((shown - at_utc).total_seconds())
+
+
+def _tzset() -> None:
+    ctypes.CDLL("ucrtbase")._tzset()
+
+
+def hold_time_zone(offset_s: int) -> None:
+    """Фиксирует часы библиотеки C на смещении offset_s от UTC: ночь идёт по прежнему поясу, пока Windows уже на новом.
+    Повторный вызов переносит фиксацию на новое смещение. Снимает refresh_time_zone."""
+    if not _TZ_HOLD:
+        _TZ_HOLD["tz"] = os.environ.get("TZ")  # чужое значение TZ вернём при снятии
+    _TZ_HOLD["offset"] = offset_s
+    hours, rest = divmod(abs(offset_s), 3600)
+    minutes, seconds = divmod(rest, 60)
+    sign = "-" if offset_s >= 0 else "+"  # в записи POSIX знак обратный: UTC+2 — это XXX-2
+    os.environ["TZ"] = f"XXX{sign}{hours}:{minutes:02d}:{seconds:02d}"  # только фиксированное смещение: правила перехода C не учитывает
+    _tzset()
+
+
+def held_time_zone() -> int | None:
+    """Смещение, на котором сейчас зафиксированы часы, или None, если они идут по поясу Windows."""
+    return _TZ_HOLD.get("offset")
 
 
 def refresh_time_zone() -> None:
-    """Python запоминает часовой пояс при запуске (его держит библиотека C). Заставляем прочитать пояс заново."""
-    ctypes.CDLL("ucrtbase")._tzset()
+    """Python запоминает часовой пояс при запуске (его держит библиотека C). Заставляем прочитать пояс заново.
+    Если часы были зафиксированы, возвращаем прежнее TZ, чтобы C прочитала пояс Windows, а не фиксацию."""
+    if _TZ_HOLD:
+        saved = _TZ_HOLD["tz"]
+        _TZ_HOLD.clear()
+        if saved is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = saved
+    _tzset()
 
 
 def tick_ms() -> int:

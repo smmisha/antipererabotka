@@ -73,12 +73,13 @@ class Storage:
         ).fetchall()
         return [(datetime.fromisoformat(ts), kind, json.loads(payload)) for ts, kind, payload in rows]
 
-    def events_since(self, kinds: tuple[str, ...], since: datetime) -> list[tuple[datetime, str, dict]]:
-        """События перечисленных видов, начиная с since. Нужны, чтобы после перезапуска вернуть счётчики ночи."""
+    def events_since(self, kinds: tuple[str, ...], since: datetime, after_id: int = 0) -> list[tuple[datetime, str, dict]]:
+        """События перечисленных видов, начиная с since. Нужны, чтобы после перезапуска вернуть счётчики ночи.
+        after_id — только записи с большим номером: до смены пояса ночь записана по прежним часам."""
         marks = ", ".join("?" for _ in kinds)
         rows = self.db.execute(
-            f"SELECT ts, kind, payload FROM events WHERE ts >= ? AND kind IN ({marks}) ORDER BY id",
-            (_ts(since), *kinds),
+            f"SELECT ts, kind, payload FROM events WHERE ts >= ? AND id > ? AND kind IN ({marks}) ORDER BY id",
+            (_ts(since), after_id, *kinds),
         ).fetchall()
         out = []
         for ts, kind, payload in rows:  # порядок записи, а не времени: после отката часов время идёт назад
@@ -87,6 +88,26 @@ class Storage:
             except ValueError:  # повреждённая строка не должна мешать запуску
                 continue
         return out
+
+    def zone_change_id(self) -> int:
+        """Номер последней смены пояса в журнале, 0 если её не было."""
+        return self.db.execute("SELECT COALESCE(MAX(id), 0) FROM events WHERE kind = 'timezone_changed'").fetchone()[0]
+
+    def last_zone(self) -> str | None:
+        """Пояс, по которому шло расписание: из последней записи settings_loaded или timezone_changed. None — записи нет или она без пояса."""
+        row = self.db.execute(
+            "SELECT kind, payload FROM events WHERE kind IN ('settings_loaded', 'timezone_changed') ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return None
+        try:
+            payload = json.loads(row[1])
+        except ValueError:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        zone = payload.get("to" if row[0] == "timezone_changed" else "time_zone")
+        return zone if isinstance(zone, str) and zone else None
 
     def has_history(self) -> bool:
         """Был ли в журнале хоть один запуск или событие. По этому отличаем первый запуск от удаления config.json."""
