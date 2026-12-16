@@ -336,8 +336,13 @@ class Runtime:
             self.lock.hide()
         appeared = kind is not None and kind != self._lock_kind
         self._lock_kind = kind
+        wanted = core.break_visible or core.lock_visible
+        if wanted and not self.guard.active:  # перехват клавиш не зависит от окон статистики и предупреждения
+            self.guard.start()
+        elif not wanted and self.guard.active:
+            self.guard.stop()
         if core.report_open:
-            self.report.show(self._report_view(now))
+            self._show_report(now)
         else:
             self.report.hide()
             self._report_data = None
@@ -345,16 +350,21 @@ class Runtime:
             self.warn.show(self._warning_view(now))
         else:
             self.warn.hide()
-        wanted = core.break_visible or core.lock_visible
-        if wanted and not self.guard.active:
-            self.guard.start()
-        elif not wanted and self.guard.active:
-            self.guard.stop()
         self.tray.set_title(self._tray_title(now))
         if appeared:
             self._pause_media(now)  # блокировка уже на экране и с перехватом клавиш: теперь музыка и видео
         self._sync_presence(kind)
         self._sync_settings(kind, now)
+
+    def _show_report(self, now: datetime) -> None:
+        """Ошибка статистики (например, испорченная строка журнала) не должна копиться в аварийный режим и снимать блокировку:
+        пишем её в error.log, окно закрываем, отчёт считаем закрытым. Как в _sync_settings."""
+        try:
+            self.report.show(self._report_view(now))
+        except Exception:
+            self._record_error()
+            self.report.hide()
+            self.core.report_closed()
 
     def _sync_settings(self, kind: str | None, now: datetime) -> None:
         """Под блокировкой настроек нет. Ошибка окна настроек не должна копиться в аварийный режим и снимать блокировки:
