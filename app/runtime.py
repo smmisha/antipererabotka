@@ -502,13 +502,19 @@ class Runtime:
         return not any(kind == "settings_saved" and when > firsts[-1] for when, kind, _ in rows)
 
     def _night_skip_state(self, now: datetime) -> datetime | None:
-        """Конец ночного пропуска после первого сохранения при установке с «утром». Берём из журнала, чтобы перезапуск ничего не менял."""
+        """Конец ночного пропуска после первого сохранения при установке с «утром». Берём из журнала, чтобы перезапуск ничего не менял.
+        Решает последняя строка, которую журнал отдаёт как читаемую: строки с битым JSON или текстом времени events_since пропускает молча. Испорченные данные этой строки (не объект, нет срока, срок не читается, срок с часовым поясом) дают None: ночь блокируется как обычно, запуск не падает. Время, записанное не текстом (BLOB), events_since не пропускает: на нём падает запуск, это общий дефект журнала."""
         if self.test:
             return None
         rows = self.storage.events_since(("night_skip",), datetime(2000, 1, 1))
         if not rows:
             return None
-        until = datetime.fromisoformat(rows[-1][2]["until"])
+        try:
+            until = datetime.fromisoformat(rows[-1][2]["until"])
+        except (KeyError, TypeError, ValueError):  # данные не объект, срока нет или срок не читается
+            return None
+        if until.tzinfo is not None:  # срок с часовым поясом пишет только ручная правка журнала: местное время с ним не сравнивают
+            return None
         return until if until > now else None
 
     def open_settings(self) -> None:
