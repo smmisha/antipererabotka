@@ -51,6 +51,18 @@ def _minute(at: datetime) -> str:
     return at.strftime("%Y-%m-%dT%H:%M")
 
 
+def local_naive(at: datetime) -> datetime:
+    """Время строки журнала как местное наивное, как время ядра. Строка с часовым поясом (правка журнала вручную) переводится;
+    наивная не меняется. Дату, которую система не переводит (в Windows это, например, 1900 год и 0001 год), даёт ValueError.
+    Чтение events и events_since такую строку пропускает; last_beat её не перехватывает, и запуск падает (открытый пункт (m) в RELEASE_CHECKLIST.md)."""
+    if at.tzinfo is None:
+        return at
+    try:
+        return at.astimezone().replace(tzinfo=None)
+    except (OSError, OverflowError) as exc:
+        raise ValueError(f"время {at.isoformat()} не переводится в местное") from exc
+
+
 class Storage:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -67,6 +79,7 @@ class Storage:
         self.db.commit()
 
     def events(self, start: datetime, end: datetime) -> list[tuple[datetime, str, dict]]:
+        """Окно отбирается по тексту времени: строка с поясом, записанная вне окна по тексту, сюда не попадает, даже если её местное время внутри."""
         rows = self.db.execute(
             "SELECT ts, kind, payload FROM events WHERE ts >= ? AND ts < ? ORDER BY ts, id",
             (_ts(start), _ts(end)),
@@ -74,7 +87,7 @@ class Storage:
         out = []
         for ts, kind, payload in rows:  # строка без читаемого времени не попадает ни в один день: пропускаем, как в events_since
             try:
-                when = datetime.fromisoformat(ts)
+                when = local_naive(datetime.fromisoformat(ts))
             except ValueError:
                 continue
             try:
@@ -82,11 +95,13 @@ class Storage:
             except ValueError:
                 data = None  # событие произошло и учитывается, а данные пустые
             out.append((when, kind, data if isinstance(data, dict) else {}))  # отчёт читает данные через get: не-объект заменяем пустым словарём
+        out.sort(key=lambda row: row[0])  # строки с поясом переведены: порядок по местному времени, а не по тексту из SQL
         return out
 
     def events_since(self, kinds: tuple[str, ...], since: datetime, after_id: int = 0) -> list[tuple[datetime, str, dict]]:
         """События перечисленных видов, начиная с since. Нужны, чтобы после перезапуска вернуть счётчики ночи.
-        after_id — только записи с большим номером: до смены пояса ночь записана по прежним часам."""
+        after_id — только записи с большим номером: до смены пояса ночь записана по прежним часам.
+        Окно отбирается по тексту времени, как в events: строка с поясом вне него по тексту пропускается, даже если её местное время внутри."""
         marks = ", ".join("?" for _ in kinds)
         rows = self.db.execute(
             f"SELECT ts, kind, payload FROM events WHERE ts >= ? AND id > ? AND kind IN ({marks}) ORDER BY id",
@@ -95,7 +110,7 @@ class Storage:
         out = []
         for ts, kind, payload in rows:  # порядок записи, а не времени: после отката часов время идёт назад
             try:
-                out.append((datetime.fromisoformat(ts), kind, json.loads(payload)))
+                out.append((local_naive(datetime.fromisoformat(ts)), kind, json.loads(payload)))
             except ValueError:  # повреждённая строка не должна мешать запуску
                 continue
         return out
@@ -152,10 +167,10 @@ class Storage:
         row = self.db.execute("SELECT ts, state, active_s FROM heartbeat WHERE id = 1").fetchone()
         if row is None:
             return None
-        return datetime.fromisoformat(row[0]), row[1], row[2]
+        return local_naive(datetime.fromisoformat(row[0])), row[1], row[2]
 
     def ended_since(self, at: datetime) -> bool:
-        """Был ли после heartbeat штатный конец блокировки: любое из ENDING_KINDS."""
+        """Был ли после heartbeat штатный конец блокировки: любое из ENDING_KINDS. Время сравнивается текстом: строка с поясом, отличным от местного, может решиться неверно."""
         marks = ", ".join("?" for _ in ENDING_KINDS)
         row = self.db.execute(
             f"SELECT 1 FROM events WHERE ts >= ? AND kind IN ({marks}) LIMIT 1", (_ts(at), *ENDING_KINDS)
