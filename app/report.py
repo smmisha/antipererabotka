@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -31,6 +32,13 @@ def _hhmm(text: str) -> timedelta:
     return timedelta(hours=int(hours), minutes=int(minutes))
 
 
+def _stretch_s(value: object) -> float:
+    """stretch_s из данных события, если это конечное число. Иначе 0: значение не учитывается, сводка не падает."""
+    if not isinstance(value, (int, float)) or not math.isfinite(value):
+        return 0
+    return value
+
+
 def day_of(at: datetime, s: Settings) -> date:
     return (at - _hhmm(s.morning_time)).date()
 
@@ -48,7 +56,7 @@ def summary(store: Storage, day: date, s: Settings) -> Summary:
     for _, kind, payload in store.events(start, end):
         counts[kind] += 1
         if kind in ("water_drunk", "idle_break"):
-            longest_s = max(longest_s, payload.get("stretch_s", 0))
+            longest_s = max(longest_s, _stretch_s(payload.get("stretch_s")))
         if kind == "unlock":
             counts[f"unlock_{payload.get('method')}"] += 1
     return Summary(

@@ -69,3 +69,26 @@ def test_zoom_still_counts_next_to_discord(monkeypatch):
 def test_finished_zoom_is_not_a_call(monkeypatch):
     fake_registry(monkeypatch, {ZOOM: (100, 200)})
     assert not winapi.call_in_progress()
+
+
+def devices_in_use(monkeypatch, *devices):
+    """Журнал доступа: у перечисленных устройств сейчас идёт звонок, остальные устройства не использовались."""
+    monkeypatch.setattr(winapi, "_device_in_use", lambda path, depth: path.rsplit("\\", 1)[-1] in devices)
+
+
+def test_only_webcam_in_use_is_a_call_with_webcam(monkeypatch):
+    devices_in_use(monkeypatch, "webcam")
+    assert winapi.call_in_progress()
+    assert not winapi.call_in_progress(webcam=False)  # своя камера перерыва не должна считаться звонком
+
+
+def test_microphone_in_use_is_a_call_with_or_without_webcam(monkeypatch):
+    devices_in_use(monkeypatch, "microphone")
+    assert winapi.call_in_progress()
+    assert winapi.call_in_progress(webcam=False)
+
+
+def test_nothing_in_use_is_not_a_call(monkeypatch):
+    devices_in_use(monkeypatch)
+    assert not winapi.call_in_progress()
+    assert not winapi.call_in_progress(webcam=False)

@@ -40,14 +40,16 @@ Ctrl+Alt+Del, Диспетчер задач, вкладка «Подробнос
 ПРИВАТНОСТЬ
 Всё работает только на твоём компьютере: приложение не подключается к интернету и ничего не
 отправляет. Веб-камера включается только на перерыве, чтобы понять, что ты у экрана: кадры
-обрабатываются в памяти и не сохраняются. Камеру можно выключить в настройках. Нажатия клавиш
-не записываются: во время блокировки приложение видит их только затем, чтобы заблокировать
-Win, Alt+Tab, Alt+F4, Alt+Esc и Ctrl+Esc.
+обрабатываются в памяти и не сохраняются. Камеру можно выключить в настройках. Если камеры нет
+или доступ к ней закрыт, перерыв идёт по времени, как обычно. Нажатия клавиш не записываются:
+во время блокировки приложение видит их только затем, чтобы заблокировать Win, Alt+Tab, Alt+F4,
+Alt+Esc и Ctrl+Esc.
 
 ЕСЛИ НЕ ЗАПУСКАЕТСЯ
  - Install.exe сам проверяет, что приложение запускается, и пишет причину, если нет.
- - Windows N и KN (без медиафункций): нужен Media Feature Pack от Microsoft, иначе не
-   загружается библиотека OpenCV.
+ - Windows N и KN (без медиафункций): без Media Feature Pack от Microsoft приложение
+   запускается, но веб-камера может не открыться, и тогда перерыв идёт по времени.
+   Работа камеры на этих редакциях на машине не проверена.
  - Если Windows полностью запрещает запуск (Smart App Control): приложение не подписано,
    на этом компьютере оно не заработает.
  - Ошибки работы пишутся в error.log в папке %LOCALAPPDATA%\antipererabotka.
@@ -96,14 +98,16 @@ Ctrl+Alt+Del, Диспетчер завдань, вкладка «Подроби
 ПРИВАТНІСТЬ
 Усе працює лише на твоєму комп'ютері: застосунок не підключається до інтернету і нічого не
 надсилає. Вебкамера вмикається лише на перерві, щоб зрозуміти, що ти біля екрана: кадри
-обробляються в пам'яті й не зберігаються. Камеру можна вимкнути в налаштуваннях. Натискання
-клавіш не записуються: під час блокування застосунок бачить їх лише для того, щоб заблокувати
-Win, Alt+Tab, Alt+F4, Alt+Esc і Ctrl+Esc.
+обробляються в пам'яті й не зберігаються. Камеру можна вимкнути в налаштуваннях. Якщо камери
+немає або доступ до неї закрито, перерва йде за часом, як зазвичай. Натискання клавіш не
+записуються: під час блокування застосунок бачить їх лише для того, щоб заблокувати Win,
+Alt+Tab, Alt+F4, Alt+Esc і Ctrl+Esc.
 
 ЯКЩО НЕ ЗАПУСКАЄТЬСЯ
  - Install.exe сам перевіряє, що застосунок запускається, і пише причину, якщо ні.
- - Windows N і KN (без медіафункцій): потрібен Media Feature Pack від Microsoft, інакше не
-   завантажується бібліотека OpenCV.
+ - Windows N і KN (без медіафункцій): без Media Feature Pack від Microsoft застосунок
+   запускається, але вебкамера може не відкритися, і тоді перерва йде за часом.
+   Роботу камери на цих редакціях на комп'ютері не перевіряли.
  - Якщо Windows повністю забороняє запуск (Smart App Control): застосунок не підписано,
    на цьому комп'ютері він не запрацює.
  - Помилки роботи пишуться в error.log у папці %LOCALAPPDATA%\antipererabotka.
@@ -153,14 +157,16 @@ not need them.
 PRIVACY
 Everything stays on your computer: the app does not connect to the internet and sends nothing.
 The webcam is used only during a break, to see that you are at the screen: frames are processed
-in memory and never saved. You can turn the camera off in Settings. Key presses are not
-recorded: while the screen is locked the app sees them only to block Win, Alt+Tab, Alt+F4,
-Alt+Esc and Ctrl+Esc.
+in memory and never saved. You can turn the camera off in Settings. If there is no camera or
+access to it is blocked, the break runs on the timer, as usual. Key presses are not recorded:
+while the screen is locked the app sees them only to block Win, Alt+Tab, Alt+F4, Alt+Esc and
+Ctrl+Esc.
 
 IF IT DOES NOT START
  - Install.exe checks that the app starts and prints the reason if it does not.
- - Windows N and KN (without media features): install Microsoft's Media Feature Pack, otherwise
-   the OpenCV library does not load.
+ - Windows N and KN (without media features): without Microsoft's Media Feature Pack the app
+   starts, but the webcam may fail to open, and then the break runs on the timer. Webcam
+   operation on these editions has not been checked on a machine.
  - If Windows blocks it completely (Smart App Control): the app is not signed and will not run
    on this computer.
  - Runtime errors are written to error.log in %LOCALAPPDATA%\antipererabotka.

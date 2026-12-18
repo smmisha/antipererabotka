@@ -159,6 +159,15 @@ def test_night_lock_is_not_postponed_by_a_call():
     assert "break_postponed" not in kinds(events)
 
 
+def test_at_night_a_call_does_not_change_the_idle_reset():
+    core = Core(NORMAL, datetime(2026, 10, 26, 3, 0))
+    t = Ticker(core, datetime(2026, 10, 26, 3, 0))
+    core.restore_active(600)  # первый тик ночи обнуляет счётчик, поэтому задаём его после старта
+    events = t.run(1, idle=NORMAL.idle_reset_min * 60, in_call=True)
+    assert core.active_s == 0
+    assert [(e.kind, e.payload) for e in events] == [("idle_break", {"stretch_s": 600})]
+
+
 def test_call_never_shows_a_break_however_long_it_lasts():
     core = Core(NORMAL, datetime(2026, 10, 25, 10, 0))
     t = Ticker(core, datetime(2026, 10, 25, 10, 0))
@@ -182,6 +191,49 @@ def test_break_waits_for_each_call_to_end():
     assert not core.break_visible
     t.run(1)
     assert core.break_visible
+
+
+def test_idle_during_a_call_keeps_the_counter_and_the_break_returns_after_it():
+    core = Core(NORMAL, datetime(2026, 10, 25, 10, 0))
+    t = Ticker(core, datetime(2026, 10, 25, 10, 0))
+    t.run(3600)
+    assert core.break_visible
+    events = t.run(300, idle=NORMAL.idle_reset_min * 60, in_call=True)  # весь звонок без ввода, простой не меньше idle_reset_min
+    assert not core.break_visible
+    assert "idle_break" not in kinds(events)
+    assert core.active_s == 3600
+    events = t.run(1)  # звонок закончился, человек положил трубку: это ввод, простоя нет
+    assert core.break_visible
+    assert "break_shown" in kinds(events)
+
+
+def test_call_without_input_at_its_end_still_shows_the_break_at_once():
+    """ТЗ (30.10): перерыв, который был на экране, появляется сразу после звонка, накопленное время не сбрасывается."""
+    core = Core(NORMAL, datetime(2026, 10, 25, 10, 0))
+    t = Ticker(core, datetime(2026, 10, 25, 10, 0))
+    t.run(3600)
+    assert core.break_visible
+    limit = NORMAL.idle_reset_min * 60
+    t.run(300, idle=limit, in_call=True)  # весь звонок без ввода
+    events = t.run(1, idle=limit)  # звонок закончился, ввода нет
+    assert core.break_visible
+    assert "idle_break" not in kinds(events)
+    assert core.active_s == 3600
+
+
+def test_after_a_call_idle_reset_counts_from_its_end():
+    """Простой после звонка отсчитывается от его конца: сброс наступает позже порога, но наступает."""
+    core = Core(NORMAL, datetime(2026, 10, 25, 10, 0))
+    t = Ticker(core, datetime(2026, 10, 25, 10, 0))
+    t.run(600)
+    limit = NORMAL.idle_reset_min * 60
+    t.run(60, idle=limit + 60, in_call=True)  # звонок без ввода дольше порога
+    events = t.run(limit - 5, idle=limit + 60)  # после звонка прошло меньше порога
+    assert "idle_break" not in kinds(events)
+    assert core.active_s == 600
+    events = t.run(10, idle=limit + 60)  # порог от конца звонка прошёл
+    assert "idle_break" in kinds(events)
+    assert core.active_s == 0
 
 
 def test_no_water_breaks_between_0145_and_0800():
