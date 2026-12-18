@@ -39,7 +39,7 @@
 
 ## Звонки
 
-Чтобы не показывать перерыв во время звонка, приложение читает из реестра Windows журнал доступа к микрофону и веб-камере: какие программы их сейчас используют. Названия программ и история доступа не сохраняются. В журнал попадает только факт, что перерыв отложен из-за звонка. Звук и видео звонка приложение не записывает.
+Чтобы не показывать перерыв во время звонка, приложение читает из реестра Windows журнал доступа к микрофону и веб-камере: какие программы их сейчас используют. Названия программ и история доступа не сохраняются. В журнал попадает только факт, что перерыв отложен из-за звонка. Звук и видео звонка приложение не записывает. Во время перерыва, пока работает проверка присутствия по веб-камере, звонок определяется только по микрофону: звонок, в котором занята только камера, в этот момент не распознаётся.
 
 ## Клавиатура и мышь
 
@@ -114,7 +114,7 @@ The key for lifting the night lock is created in Settings and written to a flash
 
 ## Calls
 
-To avoid showing a break during a call, the app reads the Windows access log for the microphone and the webcam from the registry: which programs are using them right now. Program names and access history are not stored. The journal records only the fact that a break was postponed because of a call. The app does not record call audio or video.
+To avoid showing a break during a call, the app reads the Windows access log for the microphone and the webcam from the registry: which programs are using them right now. Program names and access history are not stored. The journal records only the fact that a break was postponed because of a call. The app does not record call audio or video. During a break, while the webcam presence check is running, a call is detected only by the microphone: a call that uses only the camera is not recognized at that moment.
 
 ## Keyboard and mouse
 

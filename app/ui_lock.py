@@ -61,6 +61,7 @@ class LockScreen:
         self.on_code = on_code
         self.mode: str | None = None
         self._wins: list[tuple[tk.Toplevel, dict]] = []
+        self._rects: list[tuple[int, int, int, int]] = []  # прямоугольник монитора для каждого окна из _wins
         self._view: dict = {}
         self._after: str | None = None
         self._entry: tk.Entry | None = None
@@ -75,6 +76,10 @@ class LockScreen:
             self.mode = mode
             self._dark = dark
             self._build(mode)
+        else:
+            for rect in winapi.monitor_rects():  # монитор подключили при показанной блокировке: окно только для него
+                if rect not in self._rects:
+                    self._add_window(mode, rect)
         self._view = view
         for _win, w in self._wins:
             if mode == "break":
@@ -89,29 +94,36 @@ class LockScreen:
         for win, _ in self._wins:
             win.destroy()
         self._wins = []
+        self._rects = []
         self._entry = None
         self.mode = None
 
     def _build(self, mode: str) -> None:
-        bg = DARK_BG if self._dark else BG
         rects = winapi.monitor_rects() or [(0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight())]
-        for x, y, width, height in rects:
-            win = tk.Toplevel(self.root)
-            win.overrideredirect(True)
-            win.geometry(f"{width}x{height}+{x}+{y}")
-            win.configure(bg=bg)
-            win.attributes("-topmost", True)
-            frame = tk.Frame(win, bg=bg)
-            frame.pack(expand=True)
-            if mode == "break":
-                widgets = self._break_widgets(frame)
-            else:
-                widgets = self._night_widgets(frame)
-            self._wins.append((win, widgets))
+        for rect in rects:
+            self._add_window(mode, rect)
         self._after = self.root.after(1000, self._keep_front)
         if mode == "night" and self._wins:
             self._entry = self._wins[0][1]["entry"]
             self._entry.focus_force()
+
+    def _add_window(self, mode: str, rect: tuple[int, int, int, int]) -> None:
+        """Окно на один монитор. Таймер и фокус здесь не трогаем: их ведут _build и _keep_front."""
+        x, y, width, height = rect
+        bg = DARK_BG if self._dark else BG
+        win = tk.Toplevel(self.root)
+        win.overrideredirect(True)
+        win.geometry(f"{width}x{height}+{x}+{y}")
+        win.configure(bg=bg)
+        win.attributes("-topmost", True)
+        frame = tk.Frame(win, bg=bg)
+        frame.pack(expand=True)
+        if mode == "break":
+            widgets = self._break_widgets(frame)
+        else:
+            widgets = self._night_widgets(frame)
+        self._wins.append((win, widgets))
+        self._rects.append(rect)
 
     def _keep_front(self) -> None:
         self._after = self.root.after(1000, self._keep_front)

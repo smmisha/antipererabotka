@@ -177,6 +177,8 @@ class Runtime:
         last_unlock = None  # (начало, способ) последней разблокировки ночи: её окно могло ещё не кончиться
         floor = self.storage.zone_change_id()  # записи до смены пояса записаны по прежним часам: другой ночи они не принадлежат
         for at, kind, payload in self.storage.events_since(NIGHT_CODE_KINDS, night.report, floor):
+            if not isinstance(payload, dict):  # испорченная строка (null, список): пропускаем, запуск не должен падать из-за неё
+                continue
             method = payload.get("method")
             if kind == "unlock":
                 last_unlock = (at, method)
@@ -238,8 +240,8 @@ class Runtime:
         self._reload_config(now)
         self._process_actions(now)
         ai_active, ai_names = self._poll_ai(now)
-        # Своя камера на экране перерыва — не звонок: иначе перерыв сам себя спрячет.
-        in_call = winapi.call_in_progress() and not self.presence.active
+        # Своя камера на экране перерыва — не звонок: иначе перерыв сам себя спрячет. Поэтому при работающей камере звонок ищем только по микрофону.
+        in_call = winapi.call_in_progress(webcam=not self.presence.active)
         events = self.core.tick(
             now,
             winapi.idle_seconds(),
@@ -431,7 +433,8 @@ class Runtime:
             except queue.Empty:
                 return
             if action == "stats":
-                self.core.open_report()
+                if not self.core.lock_visible:  # на экране ночной блокировки статистику из трея не открываем: окно легло бы поверх неё
+                    self.core.open_report()
             elif action == "settings":
                 self.open_settings()
 
@@ -662,7 +665,7 @@ class Runtime:
     def _pause_media(self, now: datetime) -> None:
         """Музыку и видео на паузу. Во время звонка не трогаем: пауза сорвёт встречу."""
         self.root.update_idletasks()  # окно блокировки сначала нарисуется, потом PowerShell (около 2 с)
-        if winapi.call_in_progress():
+        if winapi.call_in_progress(webcam=not self.presence.active):  # камера перерыва, если ещё работает, не звонок (как в _step)
             self.storage.log([Event("media_skipped", now, {"reason": "call"})])
             return
         self.storage.log([Event("media_pause", now, {"paused": winapi.pause_media()})])

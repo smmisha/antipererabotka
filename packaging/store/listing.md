@@ -40,7 +40,7 @@
 
 • Во время перерыва и блокировки не работают клавиша Win, Alt+Tab, Alt+F4, Alt+Esc и Ctrl+Esc.
 
-• Пока микрофон или камеру занимает другая программа (звонок), перерыв не показывается. Он появится после звонка. Голосовой чат Discord перерыв не откладывает.
+• Пока микрофон или камеру занимает другая программа (звонок), перерыв не показывается. Он появится после звонка. Голосовой чат Discord перерыв не откладывает. Во время перерыва, пока работает проверка присутствия по веб-камере, звонок определяется только по микрофону: звонок, в котором занята только камера, в этот момент не распознаётся.
 
 • Когда появляется перерыв или блокировка, музыка и видео, которые Windows показывает как играющие, ставятся на паузу. Во время звонка паузу не ставим.
 
@@ -48,7 +48,7 @@
 
 • Через 10 минут после появления ночной блокировки компьютер переходит в спящий режим. Сохрани работу до 02:00. Если в отчёте отмечено «Сейчас в фоне работает ИИ» и ИИ-инструменты действительно работают, сон откладывается. Он наступит, когда они простоят 10 минут.
 
-• Веб-камера включена по умолчанию и выключается в настройках. Она видит, сидишь ли ты у экрана, только на экране перерыва. Кадры обрабатываются в памяти, не сохраняются и никуда не отправляются.
+• Веб-камера включена по умолчанию и выключается в настройках. Она видит, сидишь ли ты у экрана, только на экране перерыва. Кадры обрабатываются в памяти, не сохраняются и никуда не отправляются. Если камеры нет или доступ к ней закрыт, перерыв идёт по времени, как обычно.
 
 Компьютер можно выключить или перезагрузить, приложение этого не блокирует. Перерывы, отложенные перерывы, разблокировки и сон записываются в локальный журнал, а статистика за день видна в окне отчёта и в меню трея.
 
@@ -91,7 +91,7 @@
 
 • Під час перерви й блокування не працюють Win, Alt+Tab, Alt+F4, Alt+Esc і Ctrl+Esc.
 
-• Поки мікрофон або камеру займає інша програма (дзвінок), перерва не показується. Вона з'явиться після дзвінка. Голосовий чат Discord перерву не відкладає.
+• Поки мікрофон або камеру займає інша програма (дзвінок), перерва не показується. Вона з'явиться після дзвінка. Голосовий чат Discord перерву не відкладає. Під час перерви, поки працює перевірка присутності за веб-камерою, дзвінок визначається лише за мікрофоном: дзвінок, у якому зайнята лише камера, у цей момент не розпізнається.
 
 • Коли з'являється перерва або блокування, музика й відео, які Windows показує як такі, що грають, ставляться на паузу. Під час дзвінка паузу не ставимо.
 
@@ -99,7 +99,7 @@
 
 • Через 10 хвилин після нічного блокування комп'ютер переходить у режим сну. Збережи роботу до 02:00. Якщо у звіті позначено «Зараз у фоні працює ШІ» і ШІ-інструменти справді працюють, сон відкладається. Він настане, коли вони простоять 10 хвилин.
 
-• Веб-камера ввімкнена за замовчуванням і вимикається в налаштуваннях. Вона бачить, чи сидиш ти біля екрана, лише на екрані перерви. Кадри обробляються в пам'яті, не зберігаються і нікуди не надсилаються.
+• Веб-камера ввімкнена за замовчуванням і вимикається в налаштуваннях. Вона бачить, чи сидиш ти біля екрана, лише на екрані перерви. Кадри обробляються в пам'яті, не зберігаються і нікуди не надсилаються. Якщо камери немає або доступ до неї закрито, перерва йде за часом, як зазвичай.
 
 Комп'ютер можна вимкнути або перезавантажити, програма цього не блокує. Перерви, відкладені перерви, розблокування й сон записуються в локальний журнал, а статистика за день видна у вікні звіту та в меню трею.
 
@@ -142,7 +142,7 @@ How it works:
 
 • During breaks and locks the Windows key, Alt+Tab, Alt+F4, Alt+Esc and Ctrl+Esc do not work.
 
-• While another program is using the microphone or camera (a call), no break is shown. It appears after the call. Voice chat in Discord does not postpone a break.
+• While another program is using the microphone or camera (a call), no break is shown. It appears after the call. Voice chat in Discord does not postpone a break. During a break, while the webcam presence check is running, a call is detected only by the microphone: a call that uses only the camera is not recognized at that moment.
 
 • When a break or a lock appears, music and video that Windows reports as playing are paused. Nothing is paused during a call.
 
@@ -150,7 +150,7 @@ How it works:
 
 • 10 minutes after the night lock appears, the computer goes to sleep. Save your work before 02:00. If you tick "AI is working in the background" in the report and AI tools are actually running, sleep is postponed while they run. Sleep follows once they have been idle for 10 minutes.
 
-• The webcam is on by default and can be turned off in settings. It is used only on the break screen, to check that you are at the screen. Frames are processed in memory, not saved and not sent anywhere.
+• The webcam is on by default and can be turned off in settings. It is used only on the break screen, to check that you are at the screen. Frames are processed in memory, not saved and not sent anywhere. If there is no camera or access to it is blocked, the break runs on the timer, as usual.
 
 The computer can still be switched off or restarted; the app does not block that. Breaks, snoozed breaks, unlocks and sleep are written to a local journal, and daily statistics are shown in the report window and in the tray menu.
 

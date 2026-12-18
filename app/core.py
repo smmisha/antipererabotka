@@ -149,6 +149,8 @@ class Core:
         self.snoozed = False
         self.snooze_until: datetime | None = None
         self._postponed_since: datetime | None = None
+        self._call_seen = False  # идёт звонок вне ночи
+        self._call_ended: datetime | None = None  # конец последнего звонка вне ночи: простой после него считаем от этого момента
         self.report_open = False
         self.lock_since: datetime | None = None
         self.unlock_from: datetime | None = None
@@ -279,8 +281,18 @@ class Core:
         if self._lock_shown:
             self._rotate_emergency(wall)
         self._warn_before_lock(now, ev)
-        if idle_s >= self.s.idle_reset_min * 60 and self.break_since is None:
+        if in_call and not in_night:
+            self._call_seen = True
+        elif self._call_seen:
+            self._call_seen = False
+            if not in_night:
+                self._call_ended = now
+        quiet_s = idle_s  # простой: с последнего ввода, но не раньше конца звонка (звонок простоем не считаем)
+        if self._call_ended is not None:
+            quiet_s = min(idle_s, (now - self._call_ended).total_seconds())
+        if quiet_s >= self.s.idle_reset_min * 60 and self.break_since is None and not (in_call and not in_night):
             # Перерыв на экране простой не закрывает: отметку «Вода выпита» ставят по возвращении.
+            # Во время звонка вне ночи простой счётчик не сбрасывает, и после него отсчёт простоя идёт от конца звонка.
             if self.active_s > 0:
                 ev.append(Event("idle_break", now, {"stretch_s": round(self.active_s)}))
             self._end_break()

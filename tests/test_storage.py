@@ -1,5 +1,7 @@
 from datetime import date, datetime
 
+import pytest
+
 from app.config import Settings
 from app.core import Event
 from app.report import summary, week
@@ -117,4 +119,25 @@ def test_summary_counts_bypass_and_clock_rows_with_damaged_payload(tmp_path):
     db.db.commit()
     s = summary(db, date(2026, 10, 25), Settings())
     assert (s.bypass, s.clock) == (1, 1)  # испорченные данные не должны прятать сам факт обхода или смены часов
+    db.close()
+
+
+def test_active_rows_skip_minute_in_wrong_format(tmp_path):
+    db = make_store(tmp_path)
+    db.add_active(datetime(2026, 10, 25, 9, 30), 600)
+    db.db.execute("INSERT INTO activity (minute, secs) VALUES (?, ?)", ("2026-10-25T09:3x", 300))  # минута не разбирается
+    db.db.commit()
+    rows = db.active_rows(datetime(2026, 10, 25, 8, 0), datetime(2026, 10, 26, 2, 0))
+    assert rows == [(datetime(2026, 10, 25, 9, 30), 600)]
+    db.close()
+
+
+@pytest.mark.parametrize("secs", ["abc", float("inf")])
+def test_active_rows_skip_secs_that_is_not_a_finite_number(tmp_path, secs):
+    db = make_store(tmp_path)
+    db.add_active(datetime(2026, 10, 25, 9, 30), 600)
+    db.db.execute("INSERT INTO activity (minute, secs) VALUES (?, ?)", ("2026-10-25T10:00", secs))  # secs не число
+    db.db.commit()
+    rows = db.active_rows(datetime(2026, 10, 25, 8, 0), datetime(2026, 10, 26, 2, 0))
+    assert rows == [(datetime(2026, 10, 25, 9, 30), 600)]
     db.close()

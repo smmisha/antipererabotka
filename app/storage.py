@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -154,7 +155,15 @@ class Storage:
             "SELECT minute, secs FROM activity WHERE minute >= ? AND minute < ? ORDER BY minute",
             (_minute(start), _minute(end)),
         ).fetchall()
-        return [(datetime.strptime(minute, "%Y-%m-%dT%H:%M"), secs) for minute, secs in rows]
+        out = []
+        for minute, secs in rows:  # испорченная строка не должна ломать отчёт: secs не конечное число или минута не разбирается — пропускаем
+            if not isinstance(secs, (int, float)) or not math.isfinite(secs):
+                continue
+            try:
+                out.append((datetime.strptime(minute, "%Y-%m-%dT%H:%M"), secs))
+            except ValueError:
+                continue
+        return out
 
     def beat(self, at: datetime, state: str, active_s: float) -> None:
         self.db.execute(

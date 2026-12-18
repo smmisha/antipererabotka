@@ -331,9 +331,11 @@ def _device_in_use(path: str, depth: int) -> bool:
                 return True
 
 
-def call_in_progress() -> bool:
-    """Микрофон или камера заняты приложением: идёт звонок. Windows ведёт журнал доступа по каждому приложению."""
-    return any(_device_in_use(f"{CONSENT_STORE}\\{device}", 2) for device in ("microphone", "webcam"))
+def call_in_progress(webcam: bool = True) -> bool:
+    """Микрофон или камера заняты приложением: идёт звонок. Windows ведёт журнал доступа по каждому приложению.
+    webcam=False: камеру не смотрим, звонком считается только микрофон. Нужно, пока камеру включает само приложение."""
+    devices = ("microphone", "webcam") if webcam else ("microphone",)
+    return any(_device_in_use(f"{CONSENT_STORE}\\{device}", 2) for device in devices)
 
 
 def ai_process_trees(names: tuple[str, ...]) -> list[ai_watch.Tree]:
