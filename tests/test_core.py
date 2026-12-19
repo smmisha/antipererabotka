@@ -159,6 +159,15 @@ def test_night_lock_is_not_postponed_by_a_call():
     assert "break_postponed" not in kinds(events)
 
 
+def test_at_night_a_call_does_not_change_the_idle_reset():
+    core = Core(NORMAL, datetime(2026, 10, 26, 3, 0))
+    t = Ticker(core, datetime(2026, 10, 26, 3, 0))
+    core.restore_active(600)  # первый тик ночи обнуляет счётчик, поэтому задаём его после старта
+    events = t.run(1, idle=NORMAL.idle_reset_min * 60, in_call=True)
+    assert core.active_s == 0
+    assert [(e.kind, e.payload) for e in events] == [("idle_break", {"stretch_s": 600})]
+
+
 def test_call_never_shows_a_break_however_long_it_lasts():
     core = Core(NORMAL, datetime(2026, 10, 25, 10, 0))
     t = Ticker(core, datetime(2026, 10, 25, 10, 0))
@@ -182,6 +191,49 @@ def test_break_waits_for_each_call_to_end():
     assert not core.break_visible
     t.run(1)
     assert core.break_visible
+
+
+def test_idle_during_a_call_keeps_the_counter_and_the_break_returns_after_it():
+    core = Core(NORMAL, datetime(2026, 10, 25, 10, 0))
+    t = Ticker(core, datetime(2026, 10, 25, 10, 0))
+    t.run(3600)
+    assert core.break_visible
+    events = t.run(300, idle=NORMAL.idle_reset_min * 60, in_call=True)  # весь звонок без ввода, простой не меньше idle_reset_min
+    assert not core.break_visible
+    assert "idle_break" not in kinds(events)
+    assert core.active_s == 3600
+    events = t.run(1)  # звонок закончился, человек положил трубку: это ввод, простоя нет
+    assert core.break_visible
+    assert "break_shown" in kinds(events)
+
+
+def test_call_without_input_at_its_end_still_shows_the_break_at_once():
+    """ТЗ (30.10): перерыв, который был на экране, появляется сразу после звонка, накопленное время не сбрасывается."""
+    core = Core(NORMAL, datetime(2026, 10, 25, 10, 0))
+    t = Ticker(core, datetime(2026, 10, 25, 10, 0))
+    t.run(3600)
+    assert core.break_visible
+    limit = NORMAL.idle_reset_min * 60
+    t.run(300, idle=limit, in_call=True)  # весь звонок без ввода
+    events = t.run(1, idle=limit)  # звонок закончился, ввода нет
+    assert core.break_visible
+    assert "idle_break" not in kinds(events)
+    assert core.active_s == 3600
+
+
+def test_after_a_call_idle_reset_counts_from_its_end():
+    """Простой после звонка отсчитывается от его конца: сброс наступает позже порога, но наступает."""
+    core = Core(NORMAL, datetime(2026, 10, 25, 10, 0))
+    t = Ticker(core, datetime(2026, 10, 25, 10, 0))
+    t.run(600)
+    limit = NORMAL.idle_reset_min * 60
+    t.run(60, idle=limit + 60, in_call=True)  # звонок без ввода дольше порога
+    events = t.run(limit - 5, idle=limit + 60)  # после звонка прошло меньше порога
+    assert "idle_break" not in kinds(events)
+    assert core.active_s == 600
+    events = t.run(10, idle=limit + 60)  # порог от конца звонка прошёл
+    assert "idle_break" in kinds(events)
+    assert core.active_s == 0
 
 
 def test_no_water_breaks_between_0145_and_0800():
@@ -299,7 +351,7 @@ def test_flash_code_unlocks_for_current_and_previous_window_only():
 
 
 def test_emergency_code_waits_an_hour_then_unlocks_for_30_minutes():
-    core = Core(NORMAL, datetime(2026, 10, 26, 2, 0))
+    core = Core(replace(NORMAL, emergency_wait_min=60), datetime(2026, 10, 26, 2, 0))
     t = Ticker(core, datetime(2026, 10, 26, 2, 0))
     code = core.emergency_code
     assert len(code) == 40
@@ -325,6 +377,34 @@ def test_emergency_code_changes_every_2_minutes_and_the_previous_one_still_works
     t.run(120)
     assert core.emergency_code != first
     assert core.submit(t.now, t.wall, first, None) == ""
+
+
+def test_zero_flash_unlocks_refuse_the_usb_code_and_keep_the_emergency_code():
+    secret = "ab" * 32
+    core = Core(replace(NORMAL, flash_unlocks_per_night=0), datetime(2026, 10, 26, 3, 0))
+    t = Ticker(core, datetime(2026, 10, 26, 3, 0))
+    assert core.submit(t.now, t.wall, flash_code(secret, flash_window(t.wall, 120), 40), secret) == "usb_off"
+    assert core.flash_used == 0 and core.lock_visible
+    assert core.submit(t.now, t.wall, core.emergency_code, None) == ""
+    events = t.run(60)  # ожидание по умолчанию 1 минута
+    assert [(e.kind, e.payload) for e in events if e.kind == "unlock"] == [("unlock", {"method": "emergency"})]
+
+
+def test_zero_emergency_codes_refuse_the_code_and_keep_the_usb_key():
+    secret = "ab" * 32
+    core = Core(replace(NORMAL, emergency_unlocks_per_night=0), datetime(2026, 10, 26, 3, 0))
+    t = Ticker(core, datetime(2026, 10, 26, 3, 0))
+    assert core.submit(t.now, t.wall, core.emergency_code, None) == "emergency_off"
+    assert core.submit(t.now, t.wall, flash_code(secret, flash_window(t.wall, 120), 40), secret) == ""
+    assert (core.emergency_used, core.flash_used) == (0, 1)
+
+
+def test_zero_wait_unlocks_on_the_next_tick():
+    core = Core(replace(NORMAL, emergency_wait_min=0), datetime(2026, 10, 26, 3, 0))
+    t = Ticker(core, datetime(2026, 10, 26, 3, 0))
+    assert core.submit(t.now, t.wall, core.emergency_code, None) == ""
+    events = t.run(1)
+    assert [(e.kind, e.payload) for e in events if e.kind == "unlock"] == [("unlock", {"method": "emergency"})]
 
 
 def test_flash_unlocks_are_limited_to_seven_per_night():
@@ -406,13 +486,36 @@ def test_night_counts_from_the_journal_are_respected_after_a_restart():
 
 
 def test_pending_emergency_wait_survives_a_restart():
-    core = Core(NORMAL, datetime(2026, 10, 26, 2, 30))
+    core = Core(replace(NORMAL, emergency_wait_min=60), datetime(2026, 10, 26, 2, 30))
     accepted = datetime(2026, 10, 26, 2, 10)
     core.restore_night(datetime(2026, 10, 26, 1, 45), flash_used=0, emergency_used=1, accepted_at=accepted)
     t = Ticker(core, datetime(2026, 10, 26, 2, 30))
     assert core.lock_visible
     events = t.run(40 * 60)
     assert [(e.kind, e.payload) for e in events if e.kind == "unlock"] == [("unlock", {"method": "emergency"})]
+
+
+def test_unlock_window_survives_a_restart():
+    core = Core(NORMAL, datetime(2026, 10, 26, 2, 5))
+    core.restore_night(datetime(2026, 10, 26, 1, 45), flash_used=1, emergency_used=0, accepted_at=None)
+    core.restore_unlock(datetime(2026, 10, 26, 2, 0), "usb_code", datetime(2026, 10, 26, 2, 5))
+    t = Ticker(core, datetime(2026, 10, 26, 2, 5))
+    assert "unlock" not in kinds(t.events)  # восстановление не пишет новых событий
+    assert not core.lock_visible
+    events = t.run(20 * 60)  # до 02:25, окно идёт до 02:30
+    assert not core.lock_visible
+    assert "lock_warning" not in kinds(events)
+    events = t.run(10 * 60)  # до 02:35
+    assert kinds(events).count("lock_warning") == 1
+    assert core.lock_visible
+
+
+def test_expired_unlock_window_locks_at_once_after_a_restart():
+    core = Core(NORMAL, datetime(2026, 10, 26, 2, 40))
+    core.restore_night(datetime(2026, 10, 26, 1, 45), flash_used=1, emergency_used=0, accepted_at=None)
+    core.restore_unlock(datetime(2026, 10, 26, 2, 0), "usb_code", datetime(2026, 10, 26, 2, 40))
+    Ticker(core, datetime(2026, 10, 26, 2, 40))
+    assert core.lock_visible
 
 
 def test_code_alphabet_has_no_confusable_characters():
@@ -448,6 +551,31 @@ def test_clock_jump_in_daytime_is_not_bypass():
     t = Ticker(core, datetime(2026, 10, 25, 10, 0))
     events = core.tick(t.now + timedelta(seconds=1 - 3600), 0.0, t.ticks + 1000, t.wall + 3601)
     assert kinds(events) == ["clock_change"]
+
+
+def _clock_moves(core, t, seconds):
+    """Системные часы сдвинули на seconds за одну секунду опроса: локальное время и time.time() переехали вместе."""
+    t.now += timedelta(seconds=1 + seconds)
+    t.ticks += 1000
+    t.wall += 1 + seconds
+    return core.tick(t.now, 0.0, t.ticks, t.wall)
+
+
+def test_clock_moved_out_of_the_night_is_a_bypass():
+    core = Core(NORMAL, datetime(2026, 10, 26, 3, 0))
+    t = Ticker(core, datetime(2026, 10, 26, 3, 0))
+    events = _clock_moves(core, t, 6 * 3600)  # утро уже прошло: блокировку сняли часами
+    assert "bypass" in kinds(events)
+    assert [e.payload for e in events if e.kind == "bypass"] == [{"reason": "clock"}]
+
+
+def test_attempts_survive_a_clock_round_trip_inside_the_same_night():
+    core = Core(NORMAL, datetime(2026, 10, 26, 2, 30))
+    t = Ticker(core, datetime(2026, 10, 26, 2, 30))
+    core.flash_used, core.emergency_used = 2, 1
+    _clock_moves(core, t, -3600)  # 01:30: ночь ушла с экрана
+    _clock_moves(core, t, 3600)  # снова 02:30, та же ночь
+    assert (core.flash_used, core.emergency_used) == (2, 1)
 
 
 def test_autumn_dst_switch_is_not_a_clock_change():
@@ -536,6 +664,20 @@ def test_report_is_closed_when_the_night_lock_appears():
     t.run(14 * 60)
     assert core.report_open
     t.run(10)
+    assert core.lock_visible
+    assert not core.report_open
+
+
+def test_report_opened_during_an_unlock_closes_when_the_lock_returns():
+    core = Core(replace(NORMAL, emergency_wait_min=0, unlock_min=30), datetime(2026, 10, 26, 3, 0))  # шаги ниже считают от 30 минут
+    t = Ticker(core, datetime(2026, 10, 26, 3, 0))
+    assert core.submit(t.now, t.wall, core.emergency_code, None) == ""
+    t.run(1)
+    assert not core.lock_visible
+    core.open_report()  # статистику открыли из трея во время разблокировки
+    t.run(30 * 60 - 1)
+    assert core.report_open and not core.lock_visible
+    t.run(1)  # разблокировка кончилась: блокировка вернулась
     assert core.lock_visible
     assert not core.report_open
 

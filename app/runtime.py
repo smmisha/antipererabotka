@@ -2,30 +2,38 @@
 
 from __future__ import annotations
 
+import copy
 import math
 import queue
-import subprocess
+import shutil
 import time
 import tkinter as tk
 import traceback
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import ai_watch, config, presence, report, winapi
+from . import ai_watch, config, presence, report, settings_form, usbkey, winapi
 from .config import Config, Settings
-from .core import Core, Event, bypass_event, flash_code as make_flash_code, flash_window, key_matches, restored_active
-from .failsafe import ErrorThrottle, FailCounter
+from .core import Core, Event, bypass_event, flash_code as make_flash_code, flash_window, key_matches, restored_active, usb_key_allowed
+from .failsafe import ErrorThrottle, FailCounter, append_error_log
 from .storage import Storage
 from .tray import Tray
 from .ui_lock import LockScreen
 from .ui_report import ReportWindow, WarningWindow
+from .ui_settings import SettingsWindow
 
 TICK_MS = 1000
 BEAT_S = 10.0
 FLUSH_S = 30.0
 CONFIG_CHECK_S = 5.0
 NIGHT_CODE_KINDS = ("emergency_accepted", "unlock")  # по ним после перезапуска восстанавливаем попытки ночи
-NIGHT_MESSAGES = {"wrong": "night_code_wrong", "usb_limit": "night_limit_usb", "emergency_limit": "night_limit_emergency"}
+NIGHT_MESSAGES = {
+    "wrong": "night_code_wrong",
+    "usb_limit": "night_limit_usb",
+    "emergency_limit": "night_limit_emergency",
+    "usb_off": "night_usb_off",
+    "emergency_off": "night_emergency_off",
+}
 
 
 def _num(value: float) -> str:
@@ -35,6 +43,18 @@ def _num(value: float) -> str:
 def _mmss(seconds: float) -> str:
     seconds = max(0, math.ceil(seconds))
     return f"{seconds // 60:02d}:{seconds % 60:02d}"
+
+
+def _utc_offset(now: datetime) -> str:
+    """«UTC+2»: по каким часам идёт расписание. Название пояса Windows пишется только в журнал."""
+    minutes = round(now.astimezone().utcoffset().total_seconds() / 60)
+    hours, rest = divmod(abs(minutes), 60)
+    return f"UTC{'+' if minutes >= 0 else '-'}{hours}" + (f":{rest:02d}" if rest else "")
+
+
+def _utc_now() -> datetime:
+    """Текущее время по UTC, наивное: смена местных часов его не сдвигает."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 class Runtime:
@@ -48,6 +68,7 @@ class Runtime:
         test: bool,
         test_key_dir: str | None,
         config_error: str | None = None,
+        first_run: bool = False,
     ) -> None:
         self.root = root
         self.data = data
@@ -56,6 +77,7 @@ class Runtime:
         self.test = test
         self.test_key_dir = test_key_dir
         self._config_error = config_error
+        self._first_run = first_run  # новый config.json при этом запуске: первая настройка применяется сразу
         self.cfg_path = data / config.CONFIG_NAME
         self.settings: Settings = config.short_settings() if test else cfg.settings
         self.core: Core | None = None
@@ -69,11 +91,12 @@ class Runtime:
         )
         self.report = ReportWindow(root, on_close=self.report_closed, on_ai=self.ai_request)
         self.warn = WarningWindow(root, on_close=self.warning_closed)
+        self.settings_ui = SettingsWindow(root, view=self._settings_view, on_save=self.save_settings, on_key=self.make_key)
         self.presence = presence.Presence()
         self.tray = Tray(
-            title="Антипереработка",
-            stats_label=cfg.texts["tray_stats"],
-            settings_label=cfg.texts["tray_settings"],
+            title=cfg.texts["app_name"],
+            stats_label=lambda: self.cfg.texts["tray_stats"],
+            settings_label=lambda: self.cfg.texts["tray_settings"],
             on_stats=lambda: self.actions.put("stats"),
             on_settings=lambda: self.actions.put("settings"),
         )
@@ -95,8 +118,10 @@ class Runtime:
         self._ai_watch: ai_watch.AiWatch | None = None
         self._ai_next = 0.0  # когда опрашивать процессы ИИ снова (time.monotonic)
         self._ai_last: tuple[bool, tuple[str, ...]] = (False, ())
+        self._zone: str | None = None  # часовой пояс, по которому сейчас идёт расписание
 
     def start(self) -> None:
+        self._zone = self._start_zone()  # раньше часов: фиксация пояса меняет местное время
         now = datetime.now()
         s = self.settings
         events = [
@@ -105,14 +130,14 @@ class Runtime:
                 "settings_loaded",
                 now,
                 {
-                    "path": str(self.cfg_path),
                     "file_size": self.cfg_path.stat().st_size if self.cfg_path.exists() else None,
                     "config_error": self._config_error,
-                    "code": str(Path(config.__file__).parent),
-                    "cwd": str(Path.cwd()),
+                    "language": self.cfg.language,
+                    "time_zone": self._zone,
                     "break_interval_min": s.break_interval_min,
                     "unlock_min": s.unlock_min,
                     "usb_unlock_min": s.usb_unlock_min,
+                    "ai_cap_time": s.ai_cap_time,
                     "flash_unlocks_per_night": s.flash_unlocks_per_night,
                     "emergency_unlocks_per_night": s.emergency_unlocks_per_night,
                 },
@@ -120,15 +145,18 @@ class Runtime:
         ]
         if self._config_error:
             events.append(Event("config_invalid", now, {"reason": self._config_error}))
-            self._log_error_text(self._config_error)
+            self._log_error_text(f"config.json: {self._config_error}")
         last = self.storage.last_beat()
-        self.core = Core(self.settings, now)
+        if self._first_run and not self.test:
+            self.storage.log([Event("first_run", now)])
+        self.core = self._core_for_start(now, setup_open=self._setup_state())
+        events += self.core.take_events()  # отложенное изменение и запись действующих настроек пишем вместе с остальным
         if last is not None:
             beat_at, state, active_s = last
             bypass = bypass_event(now, state, self.storage.ended_since(beat_at), self._rebooted_since(beat_at))
             if bypass is not None:
                 events.append(bypass)
-            self.core.restore_active(restored_active(active_s, beat_at, now, self.settings.idle_reset_min))
+            self.core.restore_active(restored_active(active_s, beat_at, now, self.core.s.idle_reset_min))
         if self.core.in_night(now):
             self._restore_night(now)
         self.storage.log(events)
@@ -142,12 +170,18 @@ class Runtime:
         return boot_at > beat_at.timestamp() + 60
 
     def _restore_night(self, now: datetime) -> None:
-        """Попытки ночи берём из журнала: перезапуск не должен давать новые. Разблокировки до появления событий принятия тоже считаем."""
+        """Попытки ночи и идущая разблокировка берём из журнала: перезапуск не должен давать новые попытки или отменять открытый экран. Разблокировки до появления событий принятия тоже считаем."""
         night = self.core.night(now)
         flash = emergency = 0
         accepted_at = None
-        for at, kind, payload in self.storage.events_since(NIGHT_CODE_KINDS, night.report):
+        last_unlock = None  # (начало, способ) последней разблокировки ночи: её окно могло ещё не кончиться
+        floor = self.storage.zone_change_id()  # записи до смены пояса записаны по прежним часам: другой ночи они не принадлежат
+        for at, kind, payload in self.storage.events_since(NIGHT_CODE_KINDS, night.report, floor):
+            if not isinstance(payload, dict):  # испорченная строка (null, список): пропускаем, запуск не должен падать из-за неё
+                continue
             method = payload.get("method")
+            if kind == "unlock":
+                last_unlock = (at, method)
             if kind == "emergency_accepted":
                 emergency += 1
                 accepted_at = at
@@ -159,6 +193,8 @@ class Runtime:
                     emergency += 1
                 accepted_at = None
         self.core.restore_night(night.report, flash, emergency, accepted_at)
+        if last_unlock is not None and accepted_at is None:  # код после разблокировки не принимали: её окно могло ещё идти
+            self.core.restore_unlock(last_unlock[0], last_unlock[1], now)
 
     def shutdown(self) -> None:
         now = datetime.now()
@@ -181,12 +217,14 @@ class Runtime:
             self._record_error()
             if self._failsafe.fail():
                 self._trip_failsafe()
-        self.root.after(TICK_MS, self._loop)
+        finally:
+            self.root.after(TICK_MS, self._loop)  # цикл не останавливается, даже если сбой нельзя записать в error.log
 
     def _trip_failsafe(self) -> None:
         """Десять сбоев подряд: блокировка снята, хук клавиатуры остановлен, в трее сообщение."""
         self.lock.hide()
         self.report.hide()
+        self.presence.stop()  # камера выключается вместе с блокировкой
         winapi.keep_awake(False)
         if self.guard.active:
             self.guard.stop()
@@ -197,12 +235,13 @@ class Runtime:
             pass  # журнал тоже мог сломаться: причина уже записана в error.log
 
     def _step(self) -> None:
+        self._follow_time_zone()
         now = datetime.now()
         self._reload_config(now)
         self._process_actions(now)
         ai_active, ai_names = self._poll_ai(now)
-        # Своя камера на экране перерыва — не звонок: иначе перерыв сам себя спрячет.
-        in_call = winapi.call_in_progress() and not self.presence.active
+        # Своя камера на экране перерыва — не звонок: иначе перерыв сам себя спрячет. Поэтому при работающей камере звонок ищем только по микрофону.
+        in_call = winapi.call_in_progress(webcam=not self.presence.active)
         events = self.core.tick(
             now,
             winapi.idle_seconds(),
@@ -225,6 +264,65 @@ class Runtime:
         self._sync_ui(now)
         self._persist(now)
 
+    def _start_zone(self) -> str:
+        """Пояс, по которому пойдёт расписание. Журнал помнит пояс прошлого запуска. Если пояс сменили, пока программы не было:
+        днём он вступает сразу; ночью — утром по прежнему поясу, а до того часы фиксируем на его смещении."""
+        zone = winapi.time_zone()
+        old = self.storage.last_zone()
+        if not zone or not old or zone == old:
+            return zone
+        if not self.test:
+            utc = _utc_now()
+            offset = winapi.zone_offset_s(old, utc)
+            if offset is not None and self._night_on(utc + timedelta(seconds=offset)) and self._api_matches_clock(zone):
+                winapi.hold_time_zone(offset)
+                return old
+        self.storage.log([Event("timezone_changed", datetime.now(), {"from": old, "to": zone})])
+        return zone
+
+    def _night_on(self, clock: datetime) -> bool:
+        """Ночь ли по этим часам. Настройки берём те, с которыми запустится ядро."""
+        return self._core_for_start(clock, setup_open=False).in_night(clock)
+
+    @staticmethod
+    def _api_matches_clock(zone: str) -> bool:
+        """Часы C уже на поясе Windows. Фиксируем, только если API даёт для него то же смещение с допуском в минуту: иначе API ненадёжен.
+        UTC и местное время читаем подряд: между чтениями проходят доли секунды."""
+        utc = _utc_now()
+        clock = datetime.now()
+        api = winapi.zone_offset_s(zone, utc)
+        return api is not None and abs(api - (clock - utc).total_seconds()) <= 60
+
+    def _follow_time_zone(self) -> None:
+        """Python держит пояс, прочитанный при запуске. Пояс в Windows сменили: ночью перечитываем только утром по прежнему поясу,
+        днём сразу. Так смена пояса не сдвигает и не снимает ночную блокировку."""
+        zone = winapi.time_zone()
+        if not zone:
+            return
+        if zone == self._zone:  # пояс вернули: фиксацию часов снимаем
+            if winapi.held_time_zone() is not None:
+                winapi.refresh_time_zone()
+            return
+        if not self._zone:  # прежний пояс не был прочитан: переходить не от чего
+            self._zone = zone
+            return
+        if self.core.in_night(datetime.now()):  # часы пока ещё по прежнему поясу
+            self._follow_held_offset()
+            return
+        winapi.refresh_time_zone()
+        self.storage.log([Event("timezone_changed", datetime.now(), {"from": self._zone, "to": zone})])
+        self._zone = zone
+        self.core.zone_changed()
+
+    def _follow_held_offset(self) -> None:
+        """Пока часы зафиксированы на прежнем поясе, его переход на летнее время переносим в фиксацию."""
+        held = winapi.held_time_zone()
+        if held is None:
+            return  # библиотека C сама применяет правила перехода прежнего пояса
+        offset = winapi.zone_offset_s(self._zone, _utc_now())
+        if offset is not None and offset != held:
+            winapi.hold_time_zone(offset)
+
     def _keep_awake(self) -> None:
         """В режиме «ИИ» Windows сама не засыпает. Экран гасить можно: это не запрещено."""
         winapi.keep_awake(self.core.ai_mode)
@@ -240,8 +338,13 @@ class Runtime:
             self.lock.hide()
         appeared = kind is not None and kind != self._lock_kind
         self._lock_kind = kind
+        wanted = core.break_visible or core.lock_visible
+        if wanted and not self.guard.active:  # перехват клавиш не зависит от окон статистики и предупреждения
+            self.guard.start()
+        elif not wanted and self.guard.active:
+            self.guard.stop()
         if core.report_open:
-            self.report.show(self._report_view(now))
+            self._show_report(now)
         else:
             self.report.hide()
             self._report_data = None
@@ -249,15 +352,33 @@ class Runtime:
             self.warn.show(self._warning_view(now))
         else:
             self.warn.hide()
-        wanted = core.break_visible or core.lock_visible
-        if wanted and not self.guard.active:
-            self.guard.start()
-        elif not wanted and self.guard.active:
-            self.guard.stop()
         self.tray.set_title(self._tray_title(now))
         if appeared:
             self._pause_media(now)  # блокировка уже на экране и с перехватом клавиш: теперь музыка и видео
         self._sync_presence(kind)
+        self._sync_settings(kind, now)
+
+    def _show_report(self, now: datetime) -> None:
+        """Ошибка статистики (например, испорченная строка журнала) не должна копиться в аварийный режим и снимать блокировку:
+        пишем её в error.log, окно закрываем, отчёт считаем закрытым. Как в _sync_settings."""
+        try:
+            self.report.show(self._report_view(now))
+        except Exception:
+            self._record_error()
+            self.report.hide()
+            self.core.report_closed()
+
+    def _sync_settings(self, kind: str | None, now: datetime) -> None:
+        """Под блокировкой настроек нет. Ошибка окна настроек не должна копиться в аварийный режим и снимать блокировки:
+        пишем её в error.log и закрываем окно."""
+        try:
+            if kind is not None:
+                self.settings_ui.close()
+            else:
+                self.settings_ui.refresh(lambda: self._settings_status(now))
+        except Exception:
+            self._record_error()
+            self.settings_ui.close()
 
     def _sync_presence(self, kind: str | None) -> None:
         """Камера только на экране перерыва. Включается после паузы медиа и гаснет, как только перерыв ушёл."""
@@ -312,9 +433,194 @@ class Runtime:
             except queue.Empty:
                 return
             if action == "stats":
-                self.core.open_report()
+                if not self.core.lock_visible:  # на экране ночной блокировки статистику из трея не открываем: окно легло бы поверх неё
+                    self.core.open_report()
             elif action == "settings":
-                subprocess.Popen(["notepad.exe", str(self.cfg_path)])
+                self.open_settings()
+
+    # Настройки
+
+    def _core_for_start(self, now: datetime, setup_open: bool) -> Core:
+        """Ядро при запуске. Действуют настройки, применённые до выключения, а не файл: файл мог быть сохранён ночью,
+        и его изменения ждут утра. Срок отложенного изменения берём из журнала: перезапуск его не сдвигает."""
+        night_skip = self._night_skip_state(now)
+        if self.test or setup_open:
+            return Core(self.settings, now, setup_open=setup_open, night_skip_until=night_skip)
+        active, pending = self._journal_settings()
+        if active is None and pending is None:  # журнал ещё не знает настроек (первый запуск или версия без журнала): файл становится действующим
+            core = Core(self.settings, now, night_skip_until=night_skip)
+            core.record_settings(now)
+            return core
+        # Снимка действующих настроек нет, а отложенное изменение есть: действуют умолчания, отложенное ждёт своего срока
+        core = Core(Settings() if active is None else active, now, night_skip_until=night_skip)
+        if pending is not None:
+            core.restore_pending(*pending)
+        if self._config_error is None and (pending is None or pending[0] != self.settings):
+            # Файл поменяли, пока программы не было: его набор ждёт утра. Если отложенное отменили, request_settings его погасит.
+            # Файл не прочитан: self.settings тогда умолчания, а не решение пользователя, действующие из журнала остаются.
+            core.request_settings(self.settings, now)
+        return core
+
+    def _journal_settings(self) -> tuple[Settings | None, tuple[Settings, datetime] | None]:
+        """Последние применённые настройки и отложенное изменение из журнала. Старые записи без настроек и неверные значения не используем."""
+        has_key = bool(self.cfg.usb_key_sha256)
+        active = pending = None
+        for _, kind, payload in self.storage.events_since(("settings_changed", "settings_pending"), datetime(2000, 1, 1)):
+            if not isinstance(payload, dict):  # испорченная запись: пропускаем, запуск не должен падать из-за неё
+                continue
+            data = payload.get("settings")
+            if kind == "settings_changed":  # применено: прежнее отложенное уже не актуально
+                active, pending = self._journal_value(data, has_key), None
+            elif data is None:  # отложенное отменили
+                pending = None
+            else:
+                pending = self._journal_pending(data, payload.get("until"), has_key)
+        return active, pending
+
+    def _journal_pending(self, data, until, has_key: bool) -> tuple[Settings, datetime] | None:
+        settings = self._journal_value(data, has_key)
+        try:
+            when = datetime.fromisoformat(until)
+        except (TypeError, ValueError):
+            return None
+        if when.tzinfo is not None:  # срок с часовым поясом не сравнить с местным временем ядра
+            return None
+        return None if settings is None else (settings, when)
+
+    @staticmethod
+    def _journal_value(data, has_key: bool) -> Settings | None:
+        try:
+            return config.settings_from_payload(data, has_key)
+        except (config.ConfigError, TypeError, ValueError):
+            return None  # старая запись или неверные значения: журнал здесь не помогает
+
+    def _setup_state(self) -> bool:
+        """Первая настройка не сохранена: программа ждёт сохранения в окне настроек. Состояние берётся из журнала, поэтому перезапуск ничего не меняет."""
+        if self.test:
+            return False
+        rows = self.storage.events_since(("first_run", "settings_saved"), datetime(2000, 1, 1))
+        firsts = [when for when, kind, _ in rows if kind == "first_run"]
+        if not firsts:
+            return False
+        return not any(kind == "settings_saved" and when > firsts[-1] for when, kind, _ in rows)
+
+    def _night_skip_state(self, now: datetime) -> datetime | None:
+        """Конец ночного пропуска после первого сохранения при установке с «утром». Берём из журнала, чтобы перезапуск ничего не менял.
+        Решает последняя строка, которую журнал отдаёт как читаемую: строки с битым JSON или текстом времени events_since пропускает молча. Испорченные данные этой строки (не объект, нет срока, срок не читается, срок с часовым поясом) дают None: ночь блокируется как обычно, запуск не падает. Время, записанное не текстом (BLOB), events_since не пропускает: на нём падает запуск, это общий дефект журнала."""
+        if self.test:
+            return None
+        rows = self.storage.events_since(("night_skip",), datetime(2000, 1, 1))
+        if not rows:
+            return None
+        try:
+            until = datetime.fromisoformat(rows[-1][2]["until"])
+        except (KeyError, TypeError, ValueError):  # данные не объект, срока нет или срок не читается
+            return None
+        if until.tzinfo is not None:  # срок с часовым поясом пишет только ручная правка журнала: местное время с ним не сравнивают
+            return None
+        return until if until > now else None
+
+    def open_settings(self) -> None:
+        if self.core.break_visible or self.core.lock_visible:
+            return
+        try:
+            self.settings_ui.open()
+        except Exception:
+            self._record_error()
+            self.settings_ui.close()
+
+    def save_settings(self, edits: dict, language: str, replace_broken: bool) -> tuple[bool, str, bool]:
+        """Кнопка «Сохранить»: (сохранено, сообщение, файл повреждён и ждёт согласия на замену).
+        Расписание и лимиты, как и при правке файла руками, вступают в силу утром."""
+        t = self.cfg.texts
+        try:
+            broken = None
+            try:
+                cfg = config.load(self.cfg_path) if self.cfg_path.exists() else copy.deepcopy(self.cfg)
+            except ValueError as exc:
+                if not replace_broken:
+                    return False, t["settings_file_broken"].format(error=exc), True
+                broken = exc
+                cfg = copy.deepcopy(self.cfg)  # последние рабочие настройки, вместе с отпечатком ключа
+            cfg.settings = settings_form.apply_form(edits, cfg.settings, has_key=bool(cfg.usb_key_sha256))
+            config.set_language(cfg, language)
+            if broken is not None:
+                shutil.copyfile(self.cfg_path, self.cfg_path.with_name(config.CONFIG_NAME + ".bak"))
+            config.save(self.cfg_path, cfg)
+        except settings_form.FormError as exc:
+            params = {name: t[value] if name == "field" else value for name, value in exc.params.items()}
+            return False, t[exc.key].format(**params), False
+        except Exception as exc:  # файл занят, диск полон и подобное: говорим в окне и пишем в error.log
+            self._record_error()
+            return False, t["settings_save_failed"].format(error=exc), False
+        now = datetime.now()
+        self._reload_now(now)
+        if self.core.setup_open:  # файл не перечитался (занят антивирусом и т. п.): первое сохранение всё равно запускает программу
+            self.core.request_settings(cfg.settings, now)
+        self.storage.log(self.core.take_events())  # night_skip и settings_changed пишем сразу, не дожидаясь опроса
+        self.storage.log([Event("settings_saved", now, {"changed": sorted(edits), "language": language})])
+        t = self.cfg.texts
+        if self.core.pending_settings is not None:
+            return True, t["settings_saved_later"].format(morning=self.core.s.morning_time), False
+        return True, t["settings_saved"], False
+
+    def make_key(self, drive: str) -> tuple[bool, str]:
+        """Кнопка «Записать ключ на флешку». Можно ли сейчас, решают действующие настройки, а не отложенные до утра."""
+        now = datetime.now()
+        try:
+            done, message = usbkey.create(drive, self.cfg_path, now, self.test, active=self.core.s, language=self.cfg.language)
+        except Exception as exc:
+            self._record_error()
+            return False, self.cfg.texts["usb_write_failed"].format(error=exc)
+        if done:
+            self._reload_now(now)
+            self._flash_root = self.flash_secret = None  # прежний секрет больше не подходит
+            self.storage.log([Event("usb_key_created", now)])
+        return done, message
+
+    def _settings_view(self) -> dict:
+        """Окно настроек показывает то, что в файле: он может отличаться от действующего до утра."""
+        try:
+            cfg = config.load(self.cfg_path) if self.cfg_path.exists() else self.cfg
+            broken = ""
+        except (OSError, ValueError) as exc:
+            cfg, broken = self.cfg, str(exc)
+        t = cfg.texts
+        return {
+            "texts": t,
+            "language": cfg.language,
+            "values": settings_form.form_values(cfg.settings),
+            "defaults": settings_form.form_values(Settings()),
+            "broken": t["settings_file_broken"].format(error=broken) if broken else "",
+            "banner": self._banner(),
+            "status": self._settings_status(datetime.now()),
+        }
+
+    def _apply_note(self, s: Settings) -> str:
+        t = self.cfg.texts
+        if self.core.setup_open:
+            return t["settings_apply_note_setup"]
+        if s.apply_changes_now:
+            return t["settings_apply_note_now"]
+        return t["settings_apply_note"].format(morning=s.morning_time)
+
+    def _settings_status(self, now: datetime) -> dict:
+        t = self.cfg.texts
+        s = self.core.s
+        drives = []
+        for root in sorted(self._roots()):
+            label = winapi.volume_label(root)
+            if label is not None:  # None — картридер без карты
+                name = root.rstrip("\\")
+                drives.append((root, f"{name}  {label}".rstrip()))
+        blocked = "" if usb_key_allowed(now, s) else t["usb_night"].format(report=s.report_time, morning=s.morning_time)
+        return {
+            "drives": drives,
+            "key_present": bool(self.cfg.usb_key_sha256),
+            "key_blocked": blocked,
+            "clock": t["settings_clock"].format(now=now.strftime("%H:%M"), offset=_utc_offset(now)),
+            "note": self._apply_note(s),
+        }
 
     # Процессы ИИ
 
@@ -359,7 +665,7 @@ class Runtime:
     def _pause_media(self, now: datetime) -> None:
         """Музыку и видео на паузу. Во время звонка не трогаем: пауза сорвёт встречу."""
         self.root.update_idletasks()  # окно блокировки сначала нарисуется, потом PowerShell (около 2 с)
-        if winapi.call_in_progress():
+        if winapi.call_in_progress(webcam=not self.presence.active):  # камера перерыва, если ещё работает, не звонок (как в _step)
             self.storage.log([Event("media_skipped", now, {"reason": "call"})])
             return
         self.storage.log([Event("media_pause", now, {"paused": winapi.pause_media()})])
@@ -377,6 +683,12 @@ class Runtime:
             return self.cfg_path.stat().st_mtime_ns
         except OSError:
             return 0
+
+    def _reload_now(self, now: datetime) -> None:
+        """После сохранения из окна настроек не ждём очередной проверки файла."""
+        self._cfg_mtime = None
+        self._cfg_checked = 0.0
+        self._reload_config(now)
 
     def _reload_config(self, now: datetime) -> None:
         mono = time.monotonic()
@@ -399,8 +711,13 @@ class Runtime:
             self._log_error_text(f"config.json: {exc}")
             return
         self._cfg_mtime = mtime
+        texts_changed = fresh.texts != self.cfg.texts
         self.cfg = fresh
-        if not self.test:
+        if texts_changed:  # язык или свои тексты: меню трея и открытые окна строим заново
+            self.tray.refresh_menu()
+            self.report.hide()
+            self.warn.hide()
+        if not self.test and not self.core.setup_open:  # первую настройку закрывает только «Сохранить», а не перечитанный файл (ключ на флешке)
             self.core.request_settings(fresh.settings, now)
 
     def _record_error(self) -> None:
@@ -411,8 +728,7 @@ class Runtime:
             self._log_error_text(text + suffix)
 
     def _log_error_text(self, text: str) -> None:
-        with open(self.data / "error.log", "a", encoding="utf-8") as log:
-            log.write(f"{datetime.now():%Y-%m-%d %H:%M:%S}\n{text}\n")
+        append_error_log(self.data, text)
 
     # Тексты для окон
 
@@ -444,13 +760,27 @@ class Runtime:
         wall = time.time()
         morning = core.night(now).morning.strftime("%H:%M")
         title = t["ai_dark"].format(morning=morning) if core.ai_mode else t["night_title"].format(morning=morning)
+        # Код, разблокировки по которому на эту ночь кончились, не показываем: набирать его бесполезно.
         flash_label, flash_code, flash_timer = t["flash_missing"], "", ""
-        if self.flash_secret is not None:
+        if core.s.flash_unlocks_per_night == 0:
+            flash_label = t["night_usb_off"]
+        elif core.flash_spent:
+            flash_label = t["night_limit_usb"]
+        elif self.flash_secret is not None:
             period = core.s.flash_code_period_min * 60
             flash_label = t["flash_label"]
             flash_code = make_flash_code(self.flash_secret, flash_window(wall, period), core.s.flash_code_len)
             flash_timer = t["flash_timer"].format(left=_mmss(period - wall % period))
-        code_period = core.s.emergency_code_period_min * 60
+        code_label, code, code_timer = t["night_limit_emergency"], "", ""
+        if core.s.emergency_unlocks_per_night == 0:
+            code_label = t["night_emergency_off"]
+        elif not core.emergency_spent:
+            period = core.s.emergency_code_period_min * 60
+            code_label = t["night_code_label"]
+            code = core.emergency_code
+            code_timer = t["night_code_timer"].format(left=_mmss(period - wall % period))
+        if core.flash_spent and core.emergency_spent:
+            flash_label, code_label = "", t["night_no_unlocks"]
         wait = ""
         if core.wait_until is not None:
             wait = t["night_wait"].format(left=_mmss((core.wait_until - now).total_seconds()))
@@ -461,9 +791,9 @@ class Runtime:
             "flash_label": flash_label,
             "flash_code": flash_code,
             "flash_timer": flash_timer,
-            "code_label": t["night_code_label"],
-            "code": core.emergency_code,
-            "code_timer": t["night_code_timer"].format(left=_mmss(code_period - wall % code_period)),
+            "code_label": code_label,
+            "code": code,
+            "code_timer": code_timer,
             "hint": t["night_code_hint"],
             "button": t["night_code_button"],
             "wait": wait,
@@ -496,8 +826,9 @@ class Runtime:
             if left > 0:
                 countdown = t["report_left"].format(left=_mmss(left))
         return {
+            "brand": t["app_name"],
             "title": t["report_title"],
-            "date": f"{t['report_day']}: {day:%d.%m.%Y}",
+            "date": f"{t['report_day']}: {day.strftime(t['date_format'])}",
             "warning": warning,
             "lines": [
                 t["stat_active"].format(hours=summary.active_h),
@@ -511,7 +842,8 @@ class Runtime:
                 t["stat_ai"].format(n=summary.ai_min),
             ],
             "week_title": t["stat_week"],
-            "week": [(d.strftime("%d.%m"), hours) for d, hours in week],
+            "week": [(d.strftime(t["week_date_format"]), hours) for d, hours in week],
+            "hours": t["hours"],
             "countdown": countdown,
             "ai": self._ai_view(now) if core.s.ai_mode_enabled else None,
             "button": t["report_ok"],
@@ -528,7 +860,7 @@ class Runtime:
                 "note": t["ai_by_night"],
             }
         active, names = self._ai_last
-        note = t["ai_detected"].format(names=ai_watch.ai_titles(names)) if active else t["ai_not_detected"]
+        note = t["ai_detected"].format(names=ai_watch.ai_titles(names, t["ai_console_agent"])) if active else t["ai_not_detected"]
         return {
             "checkbox": t["ai_checkbox"],
             "checked": self.core.ai_request,

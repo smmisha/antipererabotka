@@ -8,6 +8,7 @@ import subprocess
 import threading
 import winreg
 from ctypes import wintypes
+from datetime import datetime
 from pathlib import Path
 
 from . import ai_watch
@@ -16,6 +17,7 @@ user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 powrprof = ctypes.WinDLL("powrprof", use_last_error=True)
 shcore = ctypes.WinDLL("shcore", use_last_error=True)
+shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 
 KEY_FILE = "antipererabotka.key"
 CONSENT_STORE = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore"
@@ -24,6 +26,8 @@ DRIVE_REMOVABLE = 2
 ERROR_ALREADY_EXISTS = 183
 WH_KEYBOARD_LL = 13
 WM_QUIT = 0x0012
+TIME_ZONE_ID_INVALID = 0xFFFFFFFF
+UI_LANGUAGES = {0x19: "ru", 0x22: "uk"}  # основной язык интерфейса Windows; для остальных английский
 WM_SYSCOMMAND = 0x0112
 SC_MONITORPOWER = 0xF170
 HWND_BROADCAST = 0xFFFF
@@ -49,6 +53,10 @@ kernel32.GetDriveTypeW.restype = wintypes.UINT
 kernel32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
 kernel32.SetThreadExecutionState.restype = wintypes.DWORD
 kernel32.SetThreadExecutionState.argtypes = [wintypes.DWORD]
+kernel32.GetUserDefaultUILanguage.restype = wintypes.WORD
+kernel32.GetVolumeInformationW.argtypes = [
+    wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD, wintypes.LPVOID, wintypes.LPVOID, wintypes.LPVOID, wintypes.LPWSTR, wintypes.DWORD
+]
 user32.GetAsyncKeyState.restype = ctypes.c_short
 user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
 user32.SetWindowsHookExW.restype = wintypes.HANDLE
@@ -75,6 +83,29 @@ class _KBDLLHOOKSTRUCT(ctypes.Structure):
         ("dwExtraInfo", ctypes.c_size_t),
     ]
 
+
+class _SYSTEMTIME(ctypes.Structure):
+    _fields_ = [(name, wintypes.WORD) for name in ("year", "month", "weekday", "day", "hour", "minute", "second", "ms")]
+
+
+class _TIME_ZONE(ctypes.Structure):  # DYNAMIC_TIME_ZONE_INFORMATION
+    _fields_ = [
+        ("Bias", wintypes.LONG),
+        ("StandardName", wintypes.WCHAR * 32),
+        ("StandardDate", _SYSTEMTIME),
+        ("StandardBias", wintypes.LONG),
+        ("DaylightName", wintypes.WCHAR * 32),
+        ("DaylightDate", _SYSTEMTIME),
+        ("DaylightBias", wintypes.LONG),
+        ("TimeZoneKeyName", wintypes.WCHAR * 128),
+        ("DynamicDaylightTimeDisabled", ctypes.c_ubyte),
+    ]
+
+
+kernel32.GetDynamicTimeZoneInformation.restype = wintypes.DWORD
+kernel32.GetDynamicTimeZoneInformation.argtypes = [ctypes.POINTER(_TIME_ZONE)]
+kernel32.SystemTimeToTzSpecificLocalTimeEx.restype = wintypes.BOOL
+kernel32.SystemTimeToTzSpecificLocalTimeEx.argtypes = [ctypes.POINTER(_TIME_ZONE), ctypes.POINTER(_SYSTEMTIME), ctypes.POINTER(_SYSTEMTIME)]
 
 SEM_FAILCRITICALERRORS = 0x0001
 SEM_NOOPENFILEERRORBOX = 0x8000
@@ -103,6 +134,90 @@ def set_dpi_aware() -> None:
         shcore.SetProcessDpiAwareness(2)
     except (OSError, AttributeError):
         user32.SetProcessDPIAware()
+
+
+APP_USER_MODEL_ID = "Antipererabotka.Overwork"  # по нему Windows группирует окна и берёт значок для панели задач
+APPMODEL_ERROR_NO_PACKAGE = 15700  # GetCurrentPackageFullName: процесс запущен не из пакета MSIX
+
+
+def set_app_id() -> None:
+    """Свой AppUserModelID. Без него панель задач показывает значок pythonw.exe, даже если у окон свой значок.
+    Из MSIX-пакета идентичность задаёт манифест, там ничего не меняем. Вызывать до создания первого окна."""
+    length = wintypes.UINT(0)
+    if kernel32.GetCurrentPackageFullName(ctypes.byref(length), None) == APPMODEL_ERROR_NO_PACKAGE:
+        shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+
+
+def ui_language() -> str:
+    """Язык интерфейса Windows: ru или uk как есть, любой другой — en."""
+    return UI_LANGUAGES.get(kernel32.GetUserDefaultUILanguage() & 0x3FF, "en")
+
+
+NO_DST_SUFFIX = " без перехода на летнее время"
+_TZ_HOLD: dict = {}  # пока часы зафиксированы: прежнее значение TZ и смещение
+
+
+def time_zone() -> str:
+    """Выбранный в Windows часовой пояс. Переход на летнее время его не меняет. Пустая строка — узнать не удалось."""
+    info = _TIME_ZONE()
+    if kernel32.GetDynamicTimeZoneInformation(ctypes.byref(info)) == TIME_ZONE_ID_INVALID:
+        return ""
+    return info.TimeZoneKeyName + (NO_DST_SUFFIX if info.DynamicDaylightTimeDisabled else "")
+
+
+def zone_offset_s(zone: str, at_utc: datetime) -> int | None:
+    """Смещение пояса от UTC в момент at_utc (наивное UTC), в секундах, по правилам Windows. None — пояс неизвестен,
+    имя слишком длинное или пояс без перехода на летнее время: API его флаг не учитывает, такое смещение не считаем."""
+    if not zone or len(zone) > 127 or zone.endswith(NO_DST_SUFFIX):
+        return None
+    at_utc = at_utc.replace(microsecond=0)  # SYSTEMTIME хранит целые секунды; дробная часть съедала бы секунду смещения
+    info = _TIME_ZONE()
+    utc = _SYSTEMTIME(at_utc.year, at_utc.month, at_utc.isoweekday() % 7, at_utc.day, at_utc.hour, at_utc.minute, at_utc.second)
+    local = _SYSTEMTIME()
+    try:
+        info.TimeZoneKeyName = zone
+        ok = kernel32.SystemTimeToTzSpecificLocalTimeEx(ctypes.byref(info), ctypes.byref(utc), ctypes.byref(local))
+    except (TypeError, ValueError, ctypes.ArgumentError):
+        return None
+    if not ok:
+        return None
+    shown = datetime(local.year, local.month, local.day, local.hour, local.minute, local.second)
+    return round((shown - at_utc).total_seconds())
+
+
+def _tzset() -> None:
+    ctypes.CDLL("ucrtbase")._tzset()
+
+
+def hold_time_zone(offset_s: int) -> None:
+    """Фиксирует часы библиотеки C на смещении offset_s от UTC: ночь идёт по прежнему поясу, пока Windows уже на новом.
+    Повторный вызов переносит фиксацию на новое смещение. Снимает refresh_time_zone."""
+    if not _TZ_HOLD:
+        _TZ_HOLD["tz"] = os.environ.get("TZ")  # чужое значение TZ вернём при снятии
+    _TZ_HOLD["offset"] = offset_s
+    hours, rest = divmod(abs(offset_s), 3600)
+    minutes, seconds = divmod(rest, 60)
+    sign = "-" if offset_s >= 0 else "+"  # в записи POSIX знак обратный: UTC+2 — это XXX-2
+    os.environ["TZ"] = f"XXX{sign}{hours}:{minutes:02d}:{seconds:02d}"  # только фиксированное смещение: правила перехода C не учитывает
+    _tzset()
+
+
+def held_time_zone() -> int | None:
+    """Смещение, на котором сейчас зафиксированы часы, или None, если они идут по поясу Windows."""
+    return _TZ_HOLD.get("offset")
+
+
+def refresh_time_zone() -> None:
+    """Python запоминает часовой пояс при запуске (его держит библиотека C). Заставляем прочитать пояс заново.
+    Если часы были зафиксированы, возвращаем прежнее TZ, чтобы C прочитала пояс Windows, а не фиксацию."""
+    if _TZ_HOLD:
+        saved = _TZ_HOLD["tz"]
+        _TZ_HOLD.clear()
+        if saved is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = saved
+    _tzset()
 
 
 def tick_ms() -> int:
@@ -145,10 +260,20 @@ def removable_roots(extra: list[str]) -> set[str]:
     return roots | {os.path.join(folder, "") for folder in extra if os.path.isdir(folder)}
 
 
+def volume_label(root: str) -> str | None:
+    """Название диска. None — носителя нет (пустой картридер). Папка теста названия не имеет."""
+    if len(root) != 3:
+        return ""
+    name = ctypes.create_unicode_buffer(261)
+    if not kernel32.GetVolumeInformationW(root, name, len(name), None, None, None, None, 0):
+        return None
+    return name.value
+
+
 def read_key(root: str) -> str | None:
     try:
         return (Path(root) / KEY_FILE).read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, ValueError):  # ValueError: чужой файл не в UTF-8 (UnicodeDecodeError) — это не ключ, а не причина падать
         return None
 
 
@@ -206,9 +331,11 @@ def _device_in_use(path: str, depth: int) -> bool:
                 return True
 
 
-def call_in_progress() -> bool:
-    """Микрофон или камера заняты приложением: идёт звонок. Windows ведёт журнал доступа по каждому приложению."""
-    return any(_device_in_use(f"{CONSENT_STORE}\\{device}", 2) for device in ("microphone", "webcam"))
+def call_in_progress(webcam: bool = True) -> bool:
+    """Микрофон или камера заняты приложением: идёт звонок. Windows ведёт журнал доступа по каждому приложению.
+    webcam=False: камеру не смотрим, звонком считается только микрофон. Нужно, пока камеру включает само приложение."""
+    devices = ("microphone", "webcam") if webcam else ("microphone",)
+    return any(_device_in_use(f"{CONSENT_STORE}\\{device}", 2) for device in devices)
 
 
 def ai_process_trees(names: tuple[str, ...]) -> list[ai_watch.Tree]:

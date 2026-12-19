@@ -9,3 +9,5 @@ config.json
 build/
 dist/
 .claude/
+*.pfx
+*.cer

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import tkinter as tk
 from collections.abc import Callable
+from tkinter import ttk
 
-from .ui_lock import ACCENT, ACCENT_ACTIVE, BG, BRAND, FG, LINE, MUTED, ON_ACCENT, SMALL_FONT, TEXT_FONT, WARN, logo
+from .ui_lock import ACCENT, ACCENT_ACTIVE, BG, CODE_BG, FG, LINE, MUTED, ON_ACCENT, SMALL_FONT, TEXT_FONT, WARN, dark_scrollbar, logo
 
 BAR = ACCENT
 REPORT_TITLE_FONT = ("Segoe UI", 26, "bold")
@@ -71,7 +72,7 @@ class ReportWindow:
             bg=BG,
             activeforeground=FG,
             activebackground=BG,
-            selectcolor=ACCENT,
+            selectcolor=CODE_BG,  # цвет самого квадратика: на ACCENT он и без галочки выглядел отмеченным
             disabledforeground=MUTED,
             highlightthickness=0,
             state="normal" if ai["enabled"] else "disabled",
@@ -102,9 +103,8 @@ class ReportWindow:
         self._below_countdown = self._ai_check if self._ai_check is not None else ok
         self._set_countdown(view["countdown"])
         # Статистика и график прокручиваются, если окно ниже содержимого.
-        scroll = tk.Scrollbar(win, orient="vertical")
         canvas = tk.Canvas(win, bg=BG, highlightthickness=0)
-        scroll.configure(command=canvas.yview)
+        scroll = dark_scrollbar(win, canvas.yview)
         canvas.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         canvas.pack(side="left", fill="both", expand=True)
@@ -116,7 +116,7 @@ class ReportWindow:
         head = tk.Frame(body, bg=BG)
         head.pack(anchor="w", pady=(12, 0))  # ниже верхнего края окна, а не впритык к заголовку
         logo(head, BG, size=44).pack(side="left")
-        self._label(head, BRAND, BRAND_FONT, FG).pack(side="left", padx=(14, 0))
+        self._label(head, view["brand"], BRAND_FONT, FG).pack(side="left", padx=(14, 0))
         self._label(body, view["title"], REPORT_TITLE_FONT, FG).pack(anchor="w", pady=(18, 0))
         self._label(body, view["date"], TEXT_FONT, MUTED).pack(anchor="w", pady=(4, 0))
         _rule(body).pack(fill="x", pady=(18, 16))
@@ -126,11 +126,11 @@ class ReportWindow:
             self._label(body, line, TEXT_FONT, FG).pack(anchor="w", pady=3)
         _rule(body).pack(fill="x", pady=(18, 16))
         self._label(body, view["week_title"], TEXT_FONT, MUTED).pack(anchor="w", pady=(0, 8))
-        _week_chart(body, view["week"]).pack(fill="x")
+        _week_chart(body, view["week"], view["hours"]).pack(fill="x")
         self.win = win
         self._fit(win, body, footer, scroll)
 
-    def _fit(self, win: tk.Toplevel, body: tk.Frame, footer: tk.Frame, scroll: tk.Scrollbar) -> None:
+    def _fit(self, win: tk.Toplevel, body: tk.Frame, footer: tk.Frame, scroll: ttk.Scrollbar) -> None:
         """Окно по содержимому, но не выше REPORT_MAX_HEIGHT экрана, и по центру. Что не влезло, прокручивается."""
         win.update_idletasks()
         screen_w = win.winfo_screenwidth()
@@ -218,14 +218,14 @@ def _text(frame: tk.Frame, text: str, font: tuple, fg: str) -> tk.Label:
     return tk.Label(frame, text=text, font=font, fg=fg, bg=BG, wraplength=520, justify="left")
 
 
-def _week_chart(frame: tk.Frame, week: list[tuple[str, float]]) -> tk.Canvas:
+def _week_chart(frame: tk.Frame, week: list[tuple[str, float]], unit: str) -> tk.Canvas:
     canvas = tk.Canvas(frame, width=520, height=WEEK_ROW * len(week), bg=BG, highlightthickness=0)
-    canvas.bind("<Configure>", lambda event: _draw_week(canvas, week, event.width))
+    canvas.bind("<Configure>", lambda event: _draw_week(canvas, week, unit, event.width))
     return canvas
 
 
-def _draw_week(canvas: tk.Canvas, week: list[tuple[str, float]], width: int) -> None:
-    """Полосы умещаются в ширину канваса: при узком окне график не выходит за край."""
+def _draw_week(canvas: tk.Canvas, week: list[tuple[str, float]], unit: str, width: int) -> None:
+    """Полосы умещаются в ширину канваса: при узком окне график не выходит за край. unit — подпись часов, «{hours} ч»."""
     canvas.delete("all")
     top = max((hours for _, hours in week), default=0.0) or 1.0
     room = max(60, width - 220)  # 70 px под дату слева, 150 px справа под подпись «N ч»
@@ -234,4 +234,4 @@ def _draw_week(canvas: tk.Canvas, week: list[tuple[str, float]], width: int) -> 
         length = int(room * hours / top)
         canvas.create_text(0, y + 12, text=label, anchor="w", fill=MUTED, font=SMALL_FONT)
         canvas.create_rectangle(70, y + 4, 70 + length, y + 22, fill=BAR, outline="")
-        canvas.create_text(80 + length, y + 12, text=f"{hours:g} ч", anchor="w", fill=FG, font=SMALL_FONT)
+        canvas.create_text(80 + length, y + 12, text=unit.format(hours=f"{hours:g}"), anchor="w", fill=FG, font=SMALL_FONT)

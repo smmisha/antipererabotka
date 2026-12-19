@@ -6,7 +6,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 WINDOW_S = 60.0  # окно, за которое считаем загрузку процессора и объём IO
@@ -19,8 +19,6 @@ AI_TITLES = {
     "code.exe": "VS Code",
     "codex.exe": "Codex",
     "antigravity.exe": "Antigravity",
-    "node.exe": "консольный агент",
-    "python.exe": "консольный агент",
 }
 
 
@@ -73,9 +71,10 @@ def counted_root(name: str, cmdline: str) -> bool:
     return any(word in text for word in CONSOLE_WORDS)
 
 
-def ai_titles(names: tuple[str, ...]) -> str:
-    """Имена найденного ИИ для строки в окне отчёта, без повторов."""
-    return ", ".join(dict.fromkeys(AI_TITLES.get(name.lower(), name) for name in names))
+def ai_titles(names: tuple[str, ...], console: str = "консольный агент") -> str:
+    """Имена найденного ИИ для строки в окне отчёта, без повторов. console — как назвать node.exe и python.exe."""
+    titles = {**AI_TITLES, **dict.fromkeys(CONSOLE_NAMES, console)}
+    return ", ".join(dict.fromkeys(titles.get(name.lower(), name) for name in names))
 
 
 def _find(snap: Snapshot, key: tuple) -> Tree | None:
@@ -127,6 +126,10 @@ class QuietTimer:
 
     def __init__(self, since: datetime) -> None:
         self._since = since
+
+    def shift(self, delta: timedelta) -> None:
+        """Местное время сдвинулось (летнее время, новый пояс): тишина длится столько же настоящих минут."""
+        self._since += delta
 
     def update(self, now: datetime, active: bool) -> float:
         """Секунд тишины к моменту now."""
