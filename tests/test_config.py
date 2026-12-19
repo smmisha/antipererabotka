@@ -313,6 +313,14 @@ def test_invalid_ai_settings_are_rejected(tmp_path, settings):
         load(write_config(tmp_path, {"settings": settings}))
 
 
+def test_ai_process_name_that_cannot_be_written_to_the_journal_is_refused(tmp_path):
+    """Имя процесса с суррогатом (JSON-экранирование вида \\ud800) не записывается в журнал: такой config.json даёт ConfigError, а не падение при старте."""
+    path = tmp_path / "config.json"
+    path.write_text('{"settings": {"ai_processes": ["\\ud800"]}}', encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load(path)
+
+
 def test_ai_cap_must_follow_a_later_night_lock(tmp_path):
     # Блокировка в 05:00 позже ai_cap_time 04:00: без нового времени конфиг неверный.
     with pytest.raises(ConfigError):

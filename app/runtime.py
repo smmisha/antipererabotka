@@ -146,7 +146,11 @@ class Runtime:
         if self._config_error:
             events.append(Event("config_invalid", now, {"reason": self._config_error}))
             self._log_error_text(f"config.json: {self._config_error}")
-        last = self.storage.last_beat()
+        try:
+            last = self.storage.last_beat()
+        except ValueError as exc:  # испорченный heartbeat не роняет запуск: без него обход не определить, строку перепишет первый beat
+            self._log_error_text(f"heartbeat пропущен при запуске: {exc}")
+            last = None
         if self._first_run and not self.test:
             self.storage.log([Event("first_run", now)])
         self.core = self._core_for_start(now, setup_open=self._setup_state())
@@ -159,6 +163,9 @@ class Runtime:
             self.core.restore_active(restored_active(active_s, beat_at, now, self.core.s.idle_reset_min))
         if self.core.in_night(now):
             self._restore_night(now)
+        bad_time = self.storage.bad_time_rows()
+        if bad_time:  # такие строки чтение пропускает молча: число пишем один раз за запуск
+            self._log_error_text(f"Журнал: строк со временем, записанным не текстом, пропущено: {bad_time}")
         self.storage.log(events)
         self.roots = self._roots()
         self.tray.start()
@@ -506,7 +513,7 @@ class Runtime:
 
     def _night_skip_state(self, now: datetime) -> datetime | None:
         """Конец ночного пропуска после первого сохранения при установке с «утром». Берём из журнала, чтобы перезапуск ничего не менял.
-        Решает последняя строка, которую журнал отдаёт как читаемую: строки с битым JSON или текстом времени events_since пропускает молча. Испорченные данные этой строки (не объект, нет срока, срок не читается, срок с часовым поясом) дают None: ночь блокируется как обычно, запуск не падает. Время, записанное не текстом (BLOB), events_since не пропускает: на нём падает запуск, это общий дефект журнала."""
+        Решает последняя строка, которую журнал отдаёт как читаемую: строки с битым JSON или текстом времени events_since пропускает молча. Испорченные данные этой строки (не объект, нет срока, срок не читается, срок с часовым поясом) дают None: ночь блокируется как обычно, запуск не падает. Время, записанное не текстом (BLOB), events_since не отбирает: такие строки считает bad_time_rows, и при запуске о них пишется в error.log."""
         if self.test:
             return None
         rows = self.storage.events_since(("night_skip",), datetime(2000, 1, 1))

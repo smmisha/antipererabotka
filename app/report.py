@@ -34,7 +34,12 @@ def _hhmm(text: str) -> timedelta:
 
 def _stretch_s(value: object) -> float:
     """stretch_s из данных события, если это конечное число. Иначе 0: значение не учитывается, сводка не падает."""
-    if not isinstance(value, (int, float)) or not math.isfinite(value):
+    if not isinstance(value, (int, float)):
+        return 0
+    try:
+        if not math.isfinite(value):
+            return 0
+    except OverflowError:  # целое длиннее 308 знаков не переводится в float: значение не учитывается
         return 0
     return value
 

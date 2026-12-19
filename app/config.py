@@ -52,6 +52,15 @@ class ConfigError(ValueError):
     """Неверный config.json. Причина пишется в журнал и в error.log."""
 
 
+def _writable(text: str) -> bool:
+    """Строку можно записать в журнал. Суррогаты из JSON-экранирования в UTF-8 не кодируются: запись упала бы при старте."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 @dataclass(frozen=True)
 class Settings:
     """Настройки из config.json. Единицы указаны в имени поля."""
@@ -171,7 +180,7 @@ def _check_settings(section) -> dict:
     if "ai_processes" in values:
         procs = values["ai_processes"]
         if not isinstance(procs, list) or not 1 <= len(procs) <= AI_PROCESSES_MAX or not all(
-            isinstance(p, str) and p.strip() for p in procs
+            isinstance(p, str) and p.strip() and _writable(p) for p in procs
         ):
             raise ConfigError(f"ai_processes: список имён из 1–{AI_PROCESSES_MAX} строк, получено {procs!r}")
         values["ai_processes"] = tuple(procs)

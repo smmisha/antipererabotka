@@ -30,7 +30,7 @@ def test_summary_and_week_skip_damaged_activity_rows(tmp_path):
     db.close()
 
 
-@pytest.mark.parametrize("stretch", ["abc", None, float("inf")])
+@pytest.mark.parametrize("stretch", ["abc", None, float("inf"), pytest.param(10 ** 400, id="400-digit-int")])
 def test_summary_skips_stretch_that_is_not_a_finite_number(tmp_path, stretch):
     db = make_store(tmp_path)
     db.log([

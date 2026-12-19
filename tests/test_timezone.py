@@ -390,6 +390,25 @@ def test_journal_reports_the_zone_in_effect(tmp_path):
     db.close()
 
 
+def test_a_zone_change_with_a_time_that_is_not_text_does_not_drop_the_night_attempts(tmp_path):
+    """Строка смены пояса с BLOB-временем не читается и границу ночи не сдвигает: попытка этой ночи остаётся в счёте.
+    Раньше id такой строки становился границей, и попытка до неё пропадала."""
+    storage = Storage(tmp_path / "journal.sqlite3")
+    storage.log(
+        [
+            Event("emergency_accepted", datetime(2026, 12, 7, 2, 40)),
+            Event("unlock", datetime(2026, 12, 7, 2, 50), {"method": "emergency"}),
+        ]
+    )
+    storage.db.execute("INSERT INTO events (ts, kind, payload) VALUES (?, 'timezone_changed', ?)", (b"\x00\x01", '{"from": "FLE", "to": "EST"}'))
+    storage.db.commit()
+    rt = Runtime.__new__(Runtime)
+    rt.storage = storage
+    rt.core = Core(NORMAL, datetime(2026, 12, 7, 2, 55))
+    rt._restore_night(datetime(2026, 12, 7, 2, 55))
+    assert rt.core.emergency_used == 1
+
+
 def test_zone_offsets_follow_windows_rules():
     assert winapi.zone_offset_s(EST, datetime(2026, 3, 8, 6, 59)) == -5 * 3600
     assert winapi.zone_offset_s(EST, datetime(2026, 3, 8, 7, 0)) == -4 * 3600
