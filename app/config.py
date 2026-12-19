@@ -44,7 +44,7 @@ INT_RANGES = {
     "flash_unlocks_per_night": (0, 50),  # 0: флешка ночью не разблокирует
     "emergency_unlocks_per_night": (0, 50),  # 0 только при ключе на флешке, см. night_exit
 }
-BOOL_FIELDS = ("ai_mode_enabled", "break_presence", "apply_changes_now")
+BOOL_FIELDS = ("ai_mode_enabled", "break_presence", "apply_changes_now", "usb_one_click")
 AI_PROCESSES_MAX = 20
 
 
@@ -83,6 +83,7 @@ class Settings:
     unlock_min: float = 30
     usb_unlock_min: float = 30
     flash_unlocks_per_night: int = 7
+    usb_one_click: bool = False  # кнопка «Разблокировать флешкой»: ключ на флешке открывает одним нажатием, код набирать не нужно
     flash_code_len: int = 40
     flash_code_period_min: float = 2
     warn_before_lock_s: float = 60

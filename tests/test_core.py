@@ -420,6 +420,76 @@ def test_flash_unlocks_are_limited_to_seven_per_night():
     assert core.submit(t.now, t.wall, flash_code(secret, window, 40), secret) == "usb_limit"
 
 
+def test_key_button_unlocks_without_typing_when_switched_on():
+    secret = "ab" * 32
+    core = Core(replace(NORMAL, usb_one_click=True), datetime(2026, 10, 26, 3, 0))
+    t = Ticker(core, datetime(2026, 10, 26, 3, 0))
+    assert core.key_unlock(t.now, secret) == ""
+    events = t.run(1)
+    assert [(e.kind, e.payload) for e in events if e.kind == "unlock"] == [("unlock", {"method": "usb_code"})]
+    assert core.flash_used == 1 and not core.lock_visible
+    t.run(29 * 60)
+    assert not core.lock_visible
+    t.run(60)
+    assert core.lock_visible
+
+
+def test_second_click_before_the_screen_closes_does_not_spend_a_second_attempt():
+    secret = "ab" * 32
+    core = Core(replace(NORMAL, usb_one_click=True), datetime(2026, 10, 26, 3, 0))
+    t = Ticker(core, datetime(2026, 10, 26, 3, 0))
+    assert core.key_unlock(t.now, secret) == ""
+    assert core.key_unlock(t.now, secret) == ""  # двойной клик до очередного опроса экрана
+    assert core.flash_used == 1
+    t.run(31 * 60)
+    assert core.lock_visible
+    assert core.key_unlock(t.now, secret) == ""  # экран снова закрыт: это уже новая попытка
+    assert core.flash_used == 2
+
+
+def test_key_button_is_off_by_default_and_needs_the_key():
+    secret = "ab" * 32
+    core = Core(NORMAL, datetime(2026, 10, 26, 3, 0))
+    t = Ticker(core, datetime(2026, 10, 26, 3, 0))
+    assert core.key_unlock(t.now, secret) == "wrong"
+    assert core.flash_used == 0 and core.lock_visible
+    core = Core(replace(NORMAL, usb_one_click=True), datetime(2026, 10, 26, 3, 0))
+    t = Ticker(core, datetime(2026, 10, 26, 3, 0))
+    assert core.key_unlock(t.now, "") == "wrong"
+    assert core.flash_used == 0 and core.lock_visible
+
+
+def test_key_button_shares_the_flash_limit_and_stops_at_zero():
+    secret = "ab" * 32
+    core = Core(replace(NORMAL, usb_one_click=True, flash_unlocks_per_night=1), datetime(2026, 10, 26, 3, 0))
+    t = Ticker(core, datetime(2026, 10, 26, 3, 0))
+    assert core.submit(t.now, t.wall, flash_code(secret, flash_window(t.wall, 120), 40), secret) == ""  # код с флешки тратит ту же попытку
+    t.run(30 * 60)
+    assert core.lock_visible
+    assert core.key_unlock(t.now, secret) == "usb_limit"
+    core = Core(replace(NORMAL, usb_one_click=True, flash_unlocks_per_night=0), datetime(2026, 10, 26, 3, 0))
+    t = Ticker(core, datetime(2026, 10, 26, 3, 0))
+    assert core.key_unlock(t.now, secret) == "usb_off"
+    assert core.lock_visible
+
+
+def test_key_button_is_not_offered_during_the_emergency_wait():
+    secret = "ab" * 32
+    core = Core(replace(NORMAL, usb_one_click=True, emergency_wait_min=60), datetime(2026, 10, 26, 3, 0))
+    t = Ticker(core, datetime(2026, 10, 26, 3, 0))
+    assert core.submit(t.now, t.wall, core.emergency_code, None) == ""
+    assert core.key_unlock(t.now, secret) == "wrong"
+    assert core.flash_used == 0
+
+
+def test_typed_flash_code_still_works_with_the_button_switched_on():
+    secret = "ab" * 32
+    core = Core(replace(NORMAL, usb_one_click=True), datetime(2026, 10, 26, 3, 0))
+    t = Ticker(core, datetime(2026, 10, 26, 3, 0))
+    assert core.submit(t.now, t.wall, flash_code(secret, flash_window(t.wall, 120), 40), secret) == ""
+    assert core.flash_used == 1
+
+
 def test_emergency_unlocks_are_limited_to_three_per_night():
     core = Core(NORMAL, datetime(2026, 10, 26, 2, 0))
     t = Ticker(core, datetime(2026, 10, 26, 2, 0))

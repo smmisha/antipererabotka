@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import pytest
 
 from app import config, runtime, winapi
-from app.config import Config
-from app.core import Core, key_matches
+from app.config import Config, Settings
+from app.core import Core, key_hash, key_matches
 from app.failsafe import ErrorThrottle
 from app.runtime import Runtime
 from app.texts import EN, RU, UK
@@ -164,6 +164,39 @@ def test_status_lists_drives_and_forbids_the_key_at_night(app, monkeypatch):
     assert (status["key_present"], status["key_blocked"]) == (False, "")
     assert "UTC" in status["clock"] and "Standard Time" not in status["clock"]  # внутреннее имя пояса не показываем
     assert app._settings_status(NIGHT)["key_blocked"] == RU["usb_night"].format(report="01:45", morning="08:00")
+
+
+def test_key_button_switch_waits_for_the_morning(app):
+    cfg = config.load(app.cfg_path)
+    cfg.usb_key_sha256 = "отпечаток"
+    config.save(app.cfg_path, cfg)
+    saved, message, broken = app.save_settings({"usb_one_click": True}, "ru", False)
+    assert (saved, broken) == (True, False)
+    assert message == RU["settings_saved_later"].format(morning="08:00")
+    assert app.core.s.usb_one_click is False  # действует прежнее, как у остальных лимитов
+    assert app.core.pending_settings.usb_one_click is True
+
+
+def test_key_button_click_reads_the_drive_again(app, monkeypatch):
+    secret = "ab" * 32
+    app.cfg.usb_key_sha256 = key_hash(secret)
+    app.core = Core(replace(Settings(), usb_one_click=True), NIGHT)
+    app.core.restore_night(datetime(2026, 12, 6, 1, 45), 0, 0, None)
+    app.core.tick(NIGHT, 0.0, 0, 1000.0)
+    assert app.core.lock_visible
+    app._flash_root, app.flash_secret = "E:\\", secret
+    monkeypatch.setattr(winapi, "read_key", lambda root: secret + "\n")
+    assert app.key_unlock() == ""
+    assert app.core.flash_used == 1 and app.core.unlock_from == DAY
+    # Флешку вынули или ключ на ней подменили после последнего опроса: читаем заново и не открываем
+    app.core = Core(replace(Settings(), usb_one_click=True), NIGHT)
+    app.core.restore_night(datetime(2026, 12, 6, 1, 45), 0, 0, None)
+    app.core.tick(NIGHT, 0.0, 0, 1000.0)
+    app._flash_root, app.flash_secret = "E:\\", secret
+    monkeypatch.setattr(winapi, "read_key", lambda root: "чужой ключ")
+    assert app.key_unlock() == RU["key_click_missing"]
+    assert app.core.flash_used == 0 and app.core.unlock_from is None
+    assert (app._flash_root, app.flash_secret) == (None, None)
 
 
 def test_settings_do_not_open_over_a_lock(app):

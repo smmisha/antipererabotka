@@ -87,6 +87,7 @@ class Runtime:
             on_water=self.water_drunk,
             on_snooze=self.snooze,
             on_code=self.emergency,
+            on_key=self.key_unlock,
             on_test_exit=self.test_exit if test else None,
         )
         self.report = ReportWindow(root, on_close=self.report_closed, on_ai=self.ai_request)
@@ -422,6 +423,16 @@ class Runtime:
     def emergency(self, typed: str) -> str:
         """Код с флешки или резервный. Пустая строка — код принят, иначе текст для поля ввода."""
         result = self.core.submit(datetime.now(), time.time(), typed, self.flash_secret)
+        return self.cfg.texts[NIGHT_MESSAGES[result]] if result else ""
+
+    def key_unlock(self) -> str:
+        """Кнопка «Разблокировать флешкой». Ключ читаем с флешки заново: её могли вынуть после последнего опроса. '' — открыто."""
+        root = self._flash_root
+        secret = winapi.read_key(root) if root is not None else None
+        if secret is None or not key_matches(secret, self.cfg.usb_key_sha256):
+            self._flash_root = self.flash_secret = None  # флешки нет: следующий опрос ищет её заново
+            return self.cfg.texts["key_click_missing"]
+        result = self.core.key_unlock(datetime.now(), secret.strip())
         return self.cfg.texts[NIGHT_MESSAGES[result]] if result else ""
 
     def test_exit(self) -> None:
@@ -778,6 +789,7 @@ class Runtime:
             flash_label = t["flash_label"]
             flash_code = make_flash_code(self.flash_secret, flash_window(wall, period), core.s.flash_code_len)
             flash_timer = t["flash_timer"].format(left=_mmss(period - wall % period))
+        key_button = t["night_key_button"] if core.s.usb_one_click and self.flash_secret is not None and not core.flash_spent else ""
         code_label, code, code_timer = t["night_limit_emergency"], "", ""
         if core.s.emergency_unlocks_per_night == 0:
             code_label = t["night_emergency_off"]
@@ -798,6 +810,7 @@ class Runtime:
             "flash_label": flash_label,
             "flash_code": flash_code,
             "flash_timer": flash_timer,
+            "key_button": key_button,
             "code_label": code_label,
             "code": code,
             "code_timer": code_timer,

@@ -58,6 +58,7 @@ SECTIONS: tuple[tuple[str, tuple[Field, ...]], ...] = (
             _ranged("unlock_min", "settings_unlock_min"),
             _ranged("flash_unlocks_per_night", "settings_flash_per_night"),
             _ranged("usb_unlock_min", "settings_usb_unlock_min"),
+            Field("usb_one_click", "settings_usb_one_click", "bool"),
         ),
     ),
 )
@@ -105,6 +106,8 @@ def apply_form(edits: dict, current: Settings, has_key: bool = False) -> Setting
         raise FormError("settings_error_order") from exc
     if not config.night_exit(new, has_key):
         raise FormError("settings_error_no_exit")
+    if new.usb_one_click and not (has_key and new.flash_unlocks_per_night >= 1):  # без ключа и без разблокировок флешкой кнопка ничего не откроет
+        raise FormError("settings_error_one_click")
     return new
 
 

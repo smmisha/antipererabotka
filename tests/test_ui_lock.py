@@ -10,7 +10,7 @@ from app.ui_lock import LockScreen
 
 FIRST = (0, 0, 200, 150)  # маленькие прямоугольники: полноэкранная блокировка в тестах не нужна
 SECOND = (200, 0, 200, 150)
-NIGHT_KEYS = ("title", "now", "flash_label", "flash_code", "flash_timer", "code_label", "code", "code_timer", "hint", "button", "wait", "banner")
+NIGHT_KEYS = ("title", "now", "flash_label", "flash_code", "flash_timer", "key_button", "code_label", "code", "code_timer", "hint", "button", "wait", "banner")
 
 
 def night_view():

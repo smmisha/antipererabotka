@@ -4,14 +4,14 @@ from dataclasses import replace
 
 import pytest
 
-from app.config import Settings
+from app.config import ConfigError, Settings, settings_from_payload
 from app.settings_form import FIELDS, SECTIONS, FormError, apply_form, form_values
 from app.texts import RU
 
 
 def test_every_field_and_error_has_a_text():
     keys = [title for title, _ in SECTIONS] + [field.label for field in FIELDS.values()]
-    keys += ["settings_error_time", "settings_error_number", "settings_error_integer", "settings_error_order", "settings_error_no_exit"]
+    keys += ["settings_error_time", "settings_error_number", "settings_error_integer", "settings_error_order", "settings_error_no_exit", "settings_error_one_click"]
     assert [key for key in keys if key not in RU] == []
 
 
@@ -32,6 +32,7 @@ def test_defaults_shown_in_the_window():
         "unlock_min": "30",
         "flash_unlocks_per_night": "7",
         "usb_unlock_min": "30",
+        "usb_one_click": False,
     }
 
 
@@ -85,6 +86,27 @@ def test_emergency_codes_can_be_zero_only_with_a_usb_key_and_a_flash_unlock():
     with pytest.raises(FormError) as caught:  # ключ есть, но и флешке 0 раз
         apply_form({"emergency_unlocks_per_night": "0", "flash_unlocks_per_night": "0"}, Settings(), has_key=True)
     assert caught.value.key == "settings_error_no_exit"
+
+
+def test_key_button_needs_a_key_and_a_flash_unlock_per_night():
+    with pytest.raises(FormError) as caught:  # ключа ещё нет: кнопка ничего не откроет
+        apply_form({"usb_one_click": True}, Settings())
+    assert caught.value.key == "settings_error_one_click"
+    with pytest.raises(FormError) as caught:  # ключ есть, но флешке ноль раз за ночь
+        apply_form({"usb_one_click": True, "flash_unlocks_per_night": "0"}, Settings(), has_key=True)
+    assert caught.value.key == "settings_error_one_click"
+    with pytest.raises(FormError) as caught:  # кнопка уже включена, а счётчик флешки обнулили
+        apply_form({"flash_unlocks_per_night": "0"}, replace(Settings(), usb_one_click=True), has_key=True)
+    assert caught.value.key == "settings_error_one_click"
+    assert apply_form({"usb_one_click": True}, Settings(), has_key=True).usb_one_click is True
+    assert apply_form({"usb_one_click": False}, replace(Settings(), usb_one_click=True)).usb_one_click is False  # выключить можно и без ключа
+
+
+def test_key_button_switch_is_true_or_false_in_the_file():
+    assert settings_from_payload({}, has_key=True).usb_one_click is False
+    assert settings_from_payload({"usb_one_click": True}, has_key=True).usb_one_click is True
+    with pytest.raises(ConfigError):
+        settings_from_payload({"usb_one_click": 1}, has_key=True)
 
 
 @pytest.mark.parametrize("edits", [{"unlock_min": "0"}, {"usb_unlock_min": "0"}])

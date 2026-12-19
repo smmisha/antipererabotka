@@ -54,11 +54,13 @@ class LockScreen:
         on_snooze: Callable[[], None],
         on_code: Callable[[str], str],
         on_test_exit: Callable[[], None] | None = None,
+        on_key: Callable[[], str] | None = None,
     ) -> None:
         self.root = root
         self.on_water = on_water
         self.on_snooze = on_snooze
         self.on_code = on_code
+        self.on_key = on_key  # «Разблокировать флешкой»: возвращает текст для строки сообщения, '' — открыто
         self.mode: str | None = None
         self._wins: list[tuple[tk.Toplevel, dict]] = []
         self._rects: list[tuple[int, int, int, int]] = []  # прямоугольник монитора для каждого окна из _wins
@@ -166,23 +168,33 @@ class LockScreen:
             "code_timer": _label(frame, SMALL_FONT, WARN, bg),
             "hint": _label(frame, SMALL_FONT, MUTED, bg),
             "entry": _entry(frame, DARK_CODE_BG if self._dark else CODE_BG),
-            "button": _button(frame, lambda: None, primary=True),
+            "actions": tk.Frame(frame, bg=bg),  # строка кнопок: «Разблокировать флешкой» (если включено) и «Проверить код»
             "message": _label(frame, SMALL_FONT, WARN, bg),
             "wait": _label(frame, TEXT_FONT, FG, bg),
             "banner": _label(frame, SMALL_FONT, MUTED, bg),
         }
         entry = w["entry"]
+        button = _button(w["actions"], lambda: None, primary=True)
+        key_button = _button(w["actions"], lambda: None)  # тёмная: главное действие на экране остаётся «Проверить код»
         entry.bind("<FocusIn>", lambda _event, en=entry: setattr(self, "_entry", en))
-        w["button"].config(command=lambda: self._submit(entry, w["message"]))
+        button.config(command=lambda: self._submit(entry, w["message"]))
+        key_button.config(command=lambda: self._key_click(w["message"]))
         entry.bind("<Return>", lambda _event: self._submit(entry, w["message"]))
         for row, name in enumerate(w):
             w[name].grid(row=row, column=0, pady=10)
+        button.grid(row=0, column=1, padx=8)  # в строке кнопок «Проверить код» справа, «Разблокировать флешкой» слева
+        key_button.grid(row=0, column=0, padx=8)
+        w["button"], w["key_button"] = button, key_button
         return w
 
     def _submit(self, entry: tk.Entry, message: tk.Label) -> None:
         text = entry.get()
         entry.delete(0, "end")
         message.config(text=self.on_code(text))
+
+    def _key_click(self, message: tk.Label) -> None:
+        if self.on_key is not None:
+            message.config(text=self.on_key())
 
 
 def _label(frame: tk.Frame, font: tuple, fg: str, bg: str = BG) -> tk.Label:
@@ -271,16 +283,20 @@ def _update_night(w: dict, view: dict) -> None:
     w["code_timer"].config(text=view["code_timer"])
     w["hint"].config(text=view["hint"])
     w["button"].config(text=view["button"])
+    w["key_button"].config(text=view["key_button"])
     w["wait"].config(text=view["wait"])
     w["banner"].config(text=view["banner"])
     for name in ("flash_label", "flash_code", "flash_timer", "code_label", "code", "code_timer"):
         _toggle(w[name], not waiting and bool(view[name]))
     _toggle(w["entry"], typing)
-    # В тёмном виде одна строка текста и поле кода: без кнопки и подсказок, код вводится клавишей Enter.
+    # В тёмном виде одна строка текста и поле кода: без «Проверить код» и подсказок, код вводится клавишей Enter. Кнопка флешки остаётся, если включена.
     _toggle(w["logo"], not dark)  # в тёмном виде режима «ИИ» знака нет: экран спокойный
     _toggle(w["now"], not dark)
     _toggle(w["hint"], typing and not dark)
     _toggle(w["button"], typing and not dark)
+    key_shown = not waiting and bool(view["key_button"])  # флешка в порту и разблокировки на эту ночь есть
+    _toggle(w["key_button"], key_shown)
+    _toggle(w["actions"], (typing and not dark) or key_shown)
     _toggle(w["message"], typing)
     _toggle(w["wait"], waiting)
     _toggle(w["banner"], bool(view["banner"]))

@@ -120,8 +120,8 @@ def test_the_last_accepted_emergency_code_still_shows_its_wait():
 # Виджеты: настоящий Tk без показа окон. LockScreen.show не вызываем: он закрыл бы экраны.
 
 
-def widgets_for(root, view):
-    screen = LockScreen(root, on_water=lambda: None, on_snooze=lambda: None, on_code=lambda text: "")
+def widgets_for(root, view, on_key=None):
+    screen = LockScreen(root, on_water=lambda: None, on_snooze=lambda: None, on_code=lambda text: "", on_key=on_key)
     screen._dark = bool(view["ai_view"])
     frame = tk.Frame(root)
     w = screen._night_widgets(frame)
@@ -163,3 +163,46 @@ def test_dark_view_after_both_limits_has_no_field(root):
 def test_waiting_after_the_last_accepted_code_shows_only_the_wait(root):
     core = locked_core(flash_used=2, emergency_used=1, accepted_at=NIGHT)
     assert shown(widgets_for(root, night_view(core))) == {"logo", "title", "now", "wait"}
+
+
+# Разблокировка флешкой одной кнопкой (usb_one_click)
+
+
+def one_click_core(flash_used=0):
+    core = Core(replace(LIMITS, usb_one_click=True), NIGHT)
+    core.restore_night(datetime(2026, 10, 26, 1, 45), flash_used, 0, None)
+    core.tick(NIGHT, 0.0, 0, 1000.0)
+    return core
+
+
+def test_key_button_only_with_the_drive_and_the_switch_on():
+    assert night_view(one_click_core(), SECRET)["key_button"] == T["night_key_button"]
+    assert night_view(one_click_core())["key_button"] == ""  # флешки нет
+    assert night_view(locked_core(), SECRET)["key_button"] == ""  # переключатель выключен
+    assert night_view(one_click_core(flash_used=2), SECRET)["key_button"] == ""  # попытки за ночь кончились
+
+
+def test_key_button_is_shown_and_its_click_sets_the_message(root):
+    answers = iter(["Флешка не найдена"])
+    w = widgets_for(root, night_view(one_click_core(), SECRET), on_key=lambda: next(answers))
+    assert "key_button" in shown(w)
+    w["key_button"].invoke()
+    assert w["message"].cget("text") == "Флешка не найдена"
+
+
+def test_key_button_shares_the_row_with_the_code_button(root):
+    w = widgets_for(root, night_view(one_click_core(), SECRET))
+    assert w["key_button"].master is w["button"].master is w["actions"]  # одна строка: высота окна не растёт
+    assert {"actions", "key_button", "button"} <= shown(w)
+
+
+def test_key_button_alone_in_the_dark_view(root):
+    view = dict(night_view(one_click_core(), SECRET), ai_view=True)
+    visible = shown(widgets_for(root, view))
+    assert "key_button" in visible and "button" not in visible
+
+
+def test_key_button_hides_while_waiting_for_the_emergency_code(root):
+    core = one_click_core()
+    core.submit(NIGHT, 1000.0, core.emergency_code, None)
+    assert "key_button" not in shown(widgets_for(root, night_view(core, SECRET)))

@@ -569,6 +569,21 @@ class Core:
             return ""
         return "wrong"
 
+    def key_unlock(self, now: datetime, secret: str) -> str:
+        """Кнопка «Разблокировать флешкой» (usb_one_click): код не набирают. secret прочитан с флешки и проверен в runtime.
+        '' — открыто; иначе wrong, usb_off или usb_limit, как у кода. Счётчик, лимит и длина разблокировки — как у кода с флешки."""
+        if not self._lock_shown or not secret or not self.s.usb_one_click or self.wait_until is not None:
+            return "wrong"  # в этих случаях кнопку на экране не показываем
+        if self._unlocked(now):  # второй клик до следующего опроса: экран уже открыт, вторую попытку не тратим
+            return ""
+        if self.s.flash_unlocks_per_night == 0:
+            return "usb_off"
+        if self.flash_spent:
+            return "usb_limit"
+        self.flash_used += 1
+        self._unlock(now, "usb_code", self.s.usb_unlock_min, self._events)
+        return ""
+
     def _flash_matches(self, wall: float, typed: str, secret: str) -> bool:
         """Принимаются текущее и предыдущее окно."""
         window = flash_window(wall, self.s.flash_code_period_min * 60)
