@@ -19,6 +19,7 @@ CAMERA_INDEXES = (0, 1, 2)
 STALE_S = 3.0  # кадров дольше этого не было: присутствие неизвестно
 FRAME_PAUSE_S = 0.2  # около пяти кадров в секунду достаточно, камера и процессор меньше нагружаются
 NO_FRAME_S = 10.0  # камера открыта, а кадров дольше этого нет: поток завершается и камера освобождается
+REOPEN_S = 30.0  # после обрыва (кадров нет или камеры нет) новая попытка открыть камеру не раньше, чем через столько секунд от прошлой
 JOIN_S = 3.0  # сколько ждём поток при stop(); застрявший поток работает со своим флагом и сам завершится
 CASCADE_NAME = "haarcascade_frontalface_default.xml"
 
@@ -74,6 +75,7 @@ class Presence:
         self._lock = threading.Lock()
         self._face = False
         self._seen_at = 0.0  # когда в последний раз разобрали кадр (time.monotonic)
+        self._started_at = 0.0  # когда запущен последний поток (time.monotonic): от этого отсчитывается REOPEN_S
 
     @property
     def active(self) -> bool:
@@ -89,8 +91,12 @@ class Presence:
 
     def start(self) -> None:
         if self._thread is not None:
-            return
+            # Поток работает — ничего не делаем. Поток завершился (кадров не было или камеры нет) — камеру откроем снова,
+            # но не раньше REOPEN_S от прошлой попытки: start() вызывается на каждом тике перерыва.
+            if self._thread.is_alive() or time.monotonic() - self._started_at < REOPEN_S:
+                return
         self._stop = threading.Event()  # флаг на каждый запуск: старый поток, которого stop не дождался, его не сбросит
+        self._started_at = time.monotonic()
         self._thread = threading.Thread(target=self._run, args=(self._stop,), name="presence", daemon=True)
         self._thread.start()
 
@@ -112,7 +118,7 @@ class Presence:
         try:
             while not stop.is_set():
                 if time.monotonic() - last_frame > NO_FRAME_S:
-                    break  # камера открыта, а кадров нет: поток завершается, active станет False, звонки снова учитываются
+                    break  # камера открыта, а кадров нет: поток завершается, active станет False, звонки снова учитываются; start() откроет камеру снова через REOPEN_S
                 ok, frame = cap.read()
                 if stop.is_set():
                     break  # остановка этого запуска уже объявлена: кадр в общее состояние не пишем

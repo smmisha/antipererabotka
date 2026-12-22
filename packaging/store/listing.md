@@ -53,7 +53,9 @@
 
 Все данные остаются на твоём компьютере. Приложение не подключается к интернету.
 
-Важно о здоровье: приложение рассчитано на взрослых от 18 лет. При хронических заболеваниях и беременности нагрузку и питьё согласуйте с врачом. Значения по умолчанию выбрал разработчик, это не медицинская норма. Расписание выбираете вы.
+Важно о здоровье:
+Это значения по умолчанию, их выбрал разработчик. Это не медицинская норма. Расписание выбираете вы.
+Приложение рассчитано на взрослых от 18 лет. При хронических заболеваниях и беременности нагрузку и питьё согласуйте с врачом.
 
 **Возможности:**
 
@@ -69,7 +71,7 @@
 
 **Поисковые слова:** перерыв, вода, блокировка экрана, таймер, сон, здоровье, режим
 
-**Что нового (версия 1.0.3.0):** за минуту до перерыва показывается предупреждение «Скоро перерыв». Перерыв по умолчанию каждые 30 минут для новых установок, у установленных интервал не меняется. Исправлены проверки журнала и USB-ключа.
+**Что нового (версия 1.0.3.0):** за минуту до перерыва показывается предупреждение «Скоро перерыв». Перерыв по умолчанию каждые 30 минут для новых установок, у установленных интервал не меняется. Исправлены проверки журнала и USB-ключа. После обновления приложение не перезапускается: запусти его вручную или дождись следующего входа в Windows, если автозапуск включён.
 
 ### Українська (uk-UA)
 
@@ -106,7 +108,9 @@
 
 Усі дані зберігаються на твоєму комп'ютері. Програма не підключається до інтернету.
 
-Важливо про здоров’я: програма розрахована на дорослих від 18 років. За хронічних захворювань і під час вагітності навантаження та пиття узгодьте з лікарем. Значення за замовчуванням обрав розробник, це не медична норма. Розклад обираєте ви.
+Важливо про здоров’я:
+Це значення за замовчуванням, їх обрав розробник. Це не медична норма. Розклад обираєте ви.
+Програма розрахована на дорослих від 18 років. За хронічних захворювань і під час вагітності навантаження та пиття узгодьте з лікарем.
 
 **Можливості:**
 
@@ -122,7 +126,7 @@
 
 **Пошукові слова:** перерва, вода, блокування екрана, таймер, сон, здоров'я, фокус
 
-**Що нового (версія 1.0.3.0):** за хвилину до перерви з’являється попередження «Скоро перерва». Перерва за замовчуванням кожні 30 хвилин для нових встановлень, наявні налаштування не змінюються. Виправлено перевірки журналу та USB-ключа.
+**Що нового (версія 1.0.3.0):** за хвилину до перерви з’являється попередження «Скоро перерва». Перерва за замовчуванням кожні 30 хвилин для нових встановлень, наявні налаштування не змінюються. Виправлено перевірки журналу та USB-ключа. Після оновлення програма не перезапускається сама: запусти її вручну або дочекайся наступного входу в Windows, якщо автозапуск увімкнено.
 
 ### English (en-US)
 
@@ -159,7 +163,9 @@ The computer can still be switched off or restarted; the app does not block that
 
 All data stays on your computer. The app does not connect to the internet.
 
-Health note: the app is for adults aged 18 and over. With chronic conditions or during pregnancy, agree the amount of fluid and activity with a doctor. The default values were chosen by the developer; they are not a medical norm. The schedule is yours to choose.
+Health note:
+These are the default values, chosen by the developer. They are not a medical norm. The schedule is yours to choose.
+The app is for adults aged 18 and over. With chronic conditions or during pregnancy, agree the amount of fluid and activity with a doctor.
 
 **Features:**
 
@@ -175,7 +181,7 @@ Health note: the app is for adults aged 18 and over. With chronic conditions or 
 
 **Search terms:** water break, screen lock, break reminder, sleep, health, work timer, focus
 
-**What's new (version 1.0.3.0):** a warning, “Break soon”, appears a minute before a water break. For new installs the default break is every 30 minutes; existing settings stay as they are. Journal and USB key checks are fixed.
+**What's new (version 1.0.3.0):** a warning, “Break soon”, appears a minute before a water break. For new installs the default break is every 30 minutes; existing settings stay as they are. Journal and USB key checks are fixed. After an update the app does not restart by itself: start it manually, or wait for the next Windows sign-in if autostart is on.
 
 ## 3. Скриншоты (пометки для тебя, в Partner Center не копировать)
 

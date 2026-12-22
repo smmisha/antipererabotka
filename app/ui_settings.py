@@ -9,6 +9,7 @@ from collections.abc import Callable
 from . import winapi
 from .settings_form import SECTIONS, Field
 from .texts import LANGUAGES
+from .ui_button import round_corners
 from .ui_lock import ACCENT, ACCENT_ACTIVE, BG, BUTTON, BUTTON_ACTIVE, CODE_BG, FG, LINE, MUTED, ON_ACCENT, SMALL_FONT, WARN, dark_scrollbar, logo
 
 BRAND_FONT = ("Segoe UI", 12, "bold")
@@ -375,16 +376,18 @@ def _rule(frame: tk.Frame) -> tk.Frame:
 def _button(frame: tk.Frame, text: str, command: Callable[[], None], primary: bool = False) -> tk.Button:
     bg, active = (ACCENT, ACCENT_ACTIVE) if primary else (BUTTON, BUTTON_ACTIVE)
     fg = ON_ACCENT if primary else FG
-    return tk.Button(
+    button = tk.Button(
         frame, text=text, font=SMALL_FONT, bg=bg, fg=fg, activebackground=active, activeforeground=fg,
         disabledforeground=MUTED, relief="flat", padx=18, pady=6, command=command,
     )
+    return round_corners(button)
 
 
 def _choice(frame: tk.Frame, text: str, variable: tk.StringVar, value: str) -> tk.Radiobutton:
     """Выбор одного из нескольких в виде кнопок: выбранная синяя."""
-    return tk.Radiobutton(
+    choice = tk.Radiobutton(
         frame, text=text, variable=variable, value=value, indicatoron=False, font=SMALL_FONT, bg=BUTTON, fg=FG,
         selectcolor=ACCENT, activebackground=BUTTON_ACTIVE, activeforeground=FG, relief="flat", offrelief="flat",
         overrelief="flat", borderwidth=0, padx=14, pady=6,
     )
+    return round_corners(choice)

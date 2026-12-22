@@ -7,6 +7,7 @@ from collections.abc import Callable
 from tkinter import ttk
 
 from . import winapi
+from .ui_button import round_corners
 
 BG = "#15171c"
 FG = "#e9e9ec"
@@ -219,7 +220,7 @@ def _button(frame: tk.Frame, command: Callable[[], None], primary: bool = False)
     """Основное действие синей кнопкой, остальные — тёмной."""
     bg, active = (ACCENT, ACCENT_ACTIVE) if primary else (BUTTON, BUTTON_ACTIVE)
     fg = ON_ACCENT if primary else FG
-    return tk.Button(
+    button = tk.Button(
         frame,
         font=TEXT_FONT,
         bg=bg,
@@ -232,6 +233,7 @@ def _button(frame: tk.Frame, command: Callable[[], None], primary: bool = False)
         pady=10,
         command=command,
     )
+    return round_corners(button)
 
 
 def _entry(frame: tk.Frame, bg: str = CODE_BG) -> tk.Entry:

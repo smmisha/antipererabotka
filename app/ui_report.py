@@ -6,6 +6,7 @@ import tkinter as tk
 from collections.abc import Callable
 from tkinter import ttk
 
+from .ui_button import round_corners
 from .ui_lock import ACCENT, ACCENT_ACTIVE, BG, CODE_BG, FG, LINE, MUTED, ON_ACCENT, SMALL_FONT, TEXT_FONT, WARN, dark_scrollbar, logo
 
 BAR = ACCENT
@@ -203,7 +204,7 @@ def _rule(frame: tk.Frame) -> tk.Frame:
 
 def _action(frame: tk.Frame, text: str, command: Callable[[], None]) -> tk.Button:
     """Главная кнопка окна: синяя, как основное действие в окне блокировки."""
-    return tk.Button(
+    button = tk.Button(
         frame,
         text=text,
         font=TEXT_FONT,
@@ -216,6 +217,7 @@ def _action(frame: tk.Frame, text: str, command: Callable[[], None]) -> tk.Butto
         pady=10,
         command=command,
     )
+    return round_corners(button)
 
 
 def _text(frame: tk.Frame, text: str, font: tuple, fg: str) -> tk.Label:
