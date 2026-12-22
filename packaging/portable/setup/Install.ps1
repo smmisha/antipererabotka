@@ -123,15 +123,16 @@ $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -Ru
 
 if ($PSCmdlet.ShouldProcess($TaskName, $M.what)) {
     try {
-        if ($replaced) {
-            Write-Host ($M.replaced -f $oldProgram)
-            # Закрываем только то, что похоже на прежнюю портативную сборку: чужой Python (например, .venv) не трогаем.
-            if ($oldProgram -match '\\python\\pythonw\.exe$') {
-                Get-AppProcess $oldProgram | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-            }
-        }
+        if ($replaced) { Write-Host ($M.replaced -f $oldProgram) }
         Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $triggers -Settings $settings -Principal $principal `
             -Description 'Антипереработка: блокировка экрана для воды и сна. Выключается через Uninstall.exe.' -Force | Out-Null
+        # Прежняя портативная копия из другой папки держит мьютекс приложения, и новый запуск выйдет сразу. Закрываем её после регистрации:
+        # тогда задача уже указывает на новую папку и не поднимет старую копию снова. Чужой Python (например, .venv) не трогаем.
+        if ($replaced -and $oldProgram -match '\\python\\pythonw\.exe$') {
+            Get-AppProcess $oldProgram | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+            # Ждём, пока копия выйдет и задача перестанет быть запущенной: при запущенной задаче Start-ScheduledTask ничего не делает (IgnoreNew).
+            for ($i = 0; $i -lt 20 -and ((@(Get-AppProcess $oldProgram).Count -gt 0) -or ((Get-ScheduledTask -TaskName $TaskName).State -eq 'Running')); $i++) { Start-Sleep -Milliseconds 500 }
+        }
         Start-ScheduledTask -TaskName $TaskName
     }
     catch {

@@ -1,6 +1,6 @@
 // Установщик антипереработки: один exe. Внутри — портативная сборка (zip, ресурс payload.zip), её кладёт packaging/build_portable.py.
 // Порядок: распаковка во временную папку рядом (старая копия продолжает работать), проверка setup\Install.ps1 -WhatIf
-// (запуск Python), выключение задачи и остановка старой копии, замена папки (старая переименовывается и возвращается, если замена не удалась), включение задачи, Install.exe -Installer (задача Планировщика, запуск, ярлык).
+// (запуск Python), остановка старой копии под мьютексом приложения (задачу не выключаем), замена папки (старая переименовывается и возвращается, если замена не удалась), Install.exe -Installer (задача Планировщика, запуск, ярлык).
 // Запись в «Параметры → Приложения» (HKCU) нужна, чтобы программу можно было удалить, не находя папку.
 // /extract <папка>: только распаковать в пустую или новую папку, без окон и без изменений в системе; в непустой папке отказывает и ничего не удаляет. Нужно для проверки сборки. Любой другой аргумент: сообщение и код 2, установка не запускается.
 // Права администратора не нужны. Компилируется csc.exe из .NET Framework (он есть в Windows). Код на C# 5.
@@ -27,7 +27,7 @@ internal static class Setup
     private const string Payload = "payload.zip";
     private const string ZipFolder = "antipererabotka";
     private const string MutexName = @"Local\antipererabotka-setup";
-    private const string TaskName = "antipererabotka";  // та же задача, что у Install.ps1 и Uninstall.ps1 (Common.ps1)
+    private const string AppMutexName = @"Local\antipererabotka-main";  // мьютекс приложения (app/__main__.py, MUTEX_NORMAL): пока он занят, запуск приложения выходит сам
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Antipererabotka";
 
     private static volatile bool installing = true;
@@ -230,27 +230,21 @@ internal static class Setup
         int check = RunCapture("powershell.exe", ScriptArguments(staging, "-WhatIf"), staging, out output);
         if (check != 0)
         {
-            // Отказ (Install.ps1 -WhatIf не прошёл) — до остановки старой копии: иначе приложение осталось бы выключенным.
+            // Отказ (Install.ps1 -WhatIf не прошёл) — до остановки старой копии: она продолжает работать.
             DeleteFolder(staging);
             throw new Refused(output.Length > 0 ? output : Pick("Проверка установки не прошла.", "Перевірка встановлення не пройшла.", "The installation check failed."));
         }
         DeleteFolder(old);  // остаток прошлой замены: папка на месте, значит прежняя копия уже не нужна; если не удалось, установка прерывается до остановки старой копии
-        bool disabled = DisableTask();  // до остановки: иначе задача через 5 минут поднимет старую копию
-        int code;
-        try
+        // Мьютекс приложения держим, пока закрываем старую копию и меняем папку: запуск из Планировщика в это время выходит сам,
+        // потому что приложение при старте проверяет тот же мьютекс. Задачу не выключаем, поэтому оборванная установка её не оставит выключенной.
+        using (new Mutex(false, AppMutexName))
         {
             StopProcessesFrom(dir);
             ReplaceFolder(staging, dir);
-            if (disabled) EnableTask();  // новая копия на месте: задача снова работает, не дожидаясь Install.exe (он может долго ждать окна)
-            try { DeleteFolder(old); } catch (Exception) { }  // прежняя копия больше не нужна; если её файлы заняты (например, антивирусом), она остаётся в .old: следующая установка снова пробует её удалить на шаге выше и без этого не начнётся
-            WriteUninstallEntry(dir);
-            code = RunAndWait(Path.Combine(dir, "Install.exe"), "-Installer", dir);
         }
-        catch (Exception error)
-        {
-            throw RestoreTask(disabled, error);
-        }
-        return code;
+        try { DeleteFolder(old); } catch (Exception) { }  // прежняя копия больше не нужна; если её файлы заняты (например, антивирусом), она остаётся в .old: следующая установка снова пробует её удалить на шаге выше и без этого не начнётся
+        WriteUninstallEntry(dir);
+        return RunAndWait(Path.Combine(dir, "Install.exe"), "-Installer", dir);
     }
 
     private static string ScriptArguments(string folder, string extra)
@@ -258,60 +252,11 @@ internal static class Setup
         return "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(folder, "setup", "Install.ps1") + "\" " + extra;
     }
 
-    // Задачу выключаем, а не удаляем: она повторяется каждые 5 минут и без выключения поднимет старую копию во время замены.
-    // Возвращает true, если задача была и выключена: её нужно включить обратно. Если задачи нет, возвращает false.
-    private static bool DisableTask()
-    {
-        int code = RunTaskScript(
-            "$t = Get-ScheduledTask -TaskName '" + TaskName + "' -ErrorAction SilentlyContinue; if (-not $t) { exit 2 }; " +
-            "try { Disable-ScheduledTask -TaskName '" + TaskName + "' -ErrorAction Stop | Out-Null; exit 0 } catch { exit 1 }");
-        if (code == 2) return false;
-        if (code != 0)
-        {
-            // Старую копию не трогаем: процессы ещё не закрыты, отказ безопасен.
-            throw new Refused(Pick(
-                "Не удалось выключить автозапуск прежней версии, поэтому её не трогали. Попробуй ещё раз.",
-                "Не вдалося вимкнути автозапуск попередньої версії, тому її не чіпали. Спробуй ще раз.",
-                "Could not turn off autostart of the previous version, so it was left alone. Try again."));
-        }
-        return true;
-    }
-
-    // Включаем задачу обратно: после замены папки на успешном пути и из RestoreTask при неудаче. Исключений не бросает; false значит, что включить не удалось.
-    private static bool EnableTask()
-    {
-        try
-        {
-            return RunTaskScript("try { Enable-ScheduledTask -TaskName '" + TaskName + "' -ErrorAction Stop | Out-Null; exit 0 } catch { exit 1 }") == 0;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    }
-
-    // Установка не дошла до конца: задача была выключена, включаем её обратно. Если папка уже заменена, включается новая копия.
-    private static Exception RestoreTask(bool disabled, Exception error)
-    {
-        if (!disabled || EnableTask()) return error;
-        return new Exception(error.Message + "\n" + Pick(
-            "Автозапуск не включился обратно: запусти установщик ещё раз.",
-            "Автозапуск не увімкнувся назад: запусти інсталятор ще раз.",
-            "Autostart was not turned back on: run the installer again."), error);
-    }
-
     // Прошлая замена оборвалась (например, выключили компьютер): прежняя копия лежит в .old, а папки нет. Возвращаем её.
     private static void RecoverPrevious(string dir)
     {
         string old = dir + ".old";
         if (!Directory.Exists(dir) && Directory.Exists(old)) MoveFolder(old, dir);
-    }
-
-    // Get/Disable/Enable-ScheduledTask через PowerShell: без окна и без вопросов (-NonInteractive), код выхода говорит, что вышло.
-    private static int RunTaskScript(string script)
-    {
-        string output;
-        return RunCapture("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + script + "\"", Environment.SystemDirectory, out output);
     }
 
     private static void StopProcessesFrom(string dir)
