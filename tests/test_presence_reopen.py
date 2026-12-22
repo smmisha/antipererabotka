@@ -95,7 +95,7 @@ def test_stop_ends_the_retries_and_next_break_opens_at_once(monkeypatch):
     watcher.start()
     watcher._thread.join(2)  # первая попытка без кадров закончилась
     watcher.stop()  # конец перерыва
-    clock.now += 100  # время идёт, но без start() камера сама не включается
+    clock.now += 5  # меньше REOPEN_S: без сброса старого потока в stop() здесь камера бы не открылась
     assert len(cameras) == 1
     assert watcher.present is None
 

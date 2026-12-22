@@ -118,7 +118,7 @@ class Presence:
         try:
             while not stop.is_set():
                 if time.monotonic() - last_frame > NO_FRAME_S:
-                    break  # камера открыта, а кадров нет: поток завершается, active станет False, звонки снова учитываются; start() откроет камеру снова через REOPEN_S
+                    break  # камера открыта, а кадров нет: поток завершается, active станет False, звонки снова учитываются; start() откроет камеру снова, но не раньше REOPEN_S от запуска этого потока
                 ok, frame = cap.read()
                 if stop.is_set():
                     break  # остановка этого запуска уже объявлена: кадр в общее состояние не пишем

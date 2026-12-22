@@ -7,6 +7,7 @@ from __future__ import annotations
 import ctypes
 import tkinter as tk
 from ctypes import wintypes
+from typing import TypeVar
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
@@ -20,7 +21,10 @@ gdi32.DeleteObject.restype = wintypes.BOOL
 RADIUS = 1  # радиус в пикселях при 96 DPI (100 %); при масштабе Windows растёт вместе со шрифтами
 
 
-def round_corners(widget: tk.Widget, radius: int = RADIUS) -> tk.Widget:
+W = TypeVar("W", bound=tk.Widget)  # round_corners возвращает тот же тип виджета, что получил
+
+
+def round_corners(widget: W, radius: int = RADIUS) -> W:
     """Скругляет углы кнопки. Вызывается сразу после создания. Область пересчитывается при каждом изменении размера (событие Configure); масштаб Windows читается в тот же момент."""
     last: tuple[int, int, int] | None = None  # ширина, высота и радиус, для которых область уже задана
 
