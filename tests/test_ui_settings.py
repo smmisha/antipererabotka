@@ -125,7 +125,7 @@ def test_narrowest_window_does_not_clip(root, window, language):
 
 def test_fields_show_values_and_only_changes_are_saved(root, window):
     sw, app = window()
-    assert entry(sw, "break_interval_min").get() == "60"
+    assert entry(sw, "break_interval_min").get() == "30"  # умолчание App — Settings()
     sw._vars["break_interval_min"].set("45")
     sw._vars["break_presence"].set(False)
     sw._vars["night_time"].set("02:00 ")  # пробел не считается изменением

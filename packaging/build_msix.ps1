@@ -8,7 +8,7 @@
     (режим разработчика). Как установить, см. README.md, раздел «MSIX».
 
 .PARAMETER Version
-    Версия пакета из четырёх чисел. Чтобы обновить уже установленный пакет, увеличь её.
+    Версия пакета из четырёх чисел. Чтобы обновить уже установленный пакет, увеличь третью часть, например до 1.0.4.0. Четвёртая часть должна оставаться 0.
 
 .PARAMETER CertThumbprint
     Отпечаток сертификата подписи из Cert:\CurrentUser\My. Издатель пакета берётся из него. Без параметра пакет не подписан.
@@ -22,22 +22,38 @@
 .PARAMETER PublisherDisplayName
     Отображаемое имя издателя из Partner Center.
 
+.PARAMETER LocalCheck
+    Локальная проверка на своём компьютере: значения по умолчанию, пакет не для Store. Без этого параметра нужны значения из Partner Center: -IdentityName, -PublisherDisplayName и -Publisher или -CertThumbprint.
+
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File .\packaging\build_msix.ps1
+    powershell -File .\packaging\build_msix.ps1 -LocalCheck
+
+.EXAMPLE
+    powershell -File .\packaging\build_msix.ps1 -IdentityName "<Identity Name из Partner Center>" -Publisher "<Издатель из Partner Center>" -PublisherDisplayName "<Отображаемое имя издателя из Partner Center>"
 #>
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+\.\d+$')]
-    [string]$Version = '1.0.0.0',
+    [string]$Version = '1.0.3.0',
     [string]$CertThumbprint,
     [string]$IdentityName = 'antipererabotka',
     [string]$Publisher = "CN=antipererabotka",
-    [string]$PublisherDisplayName = 'antipererabotka'
+    [string]$PublisherDisplayName = 'antipererabotka',
+    [switch]$LocalCheck
 )
+
+# Значения по умолчанию годятся только для локальной проверки: для Store их задают явно из Partner Center.
+if (-not $LocalCheck) {
+    $StoreValues = $PSBoundParameters.ContainsKey('IdentityName') -and $PSBoundParameters.ContainsKey('PublisherDisplayName') -and
+        ($CertThumbprint -or $PSBoundParameters.ContainsKey('Publisher'))
+    if (-not $StoreValues) {
+        throw 'Нужны значения из Partner Center: -IdentityName, -PublisherDisplayName и -Publisher (или -CertThumbprint). Для локальной проверки на своём компьютере добавь -LocalCheck.'
+    }
+}
 
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '\.0$') {
-    Write-Warning "Для Microsoft Store четвёртая часть версии должна быть 0, а получилось $Version."
+    throw "Для Microsoft Store четвёртая часть версии должна быть 0, а получилось $Version."
 }
 $ProjectDir = Split-Path -Parent $PSScriptRoot
 $Python = Join-Path $ProjectDir '.venv\Scripts\python.exe'

@@ -1,3 +1,4 @@
+import sqlite3
 import sys
 from datetime import date, datetime
 
@@ -357,4 +358,29 @@ def test_last_beat_raises_value_error_for_active_time_that_is_not_a_number(tmp_p
     db.db.commit()
     with pytest.raises(ValueError):
         db.last_beat()
+    db.close()
+
+
+def test_a_lone_surrogate_in_an_event_is_written_as_escape_text(tmp_path):
+    """Одиночный суррогат в тексте события (\\ud800) записывается escape-текстом: событие остаётся в журнале, и соседние события пачки тоже записаны."""
+    db = make_store(tmp_path)
+    db.log([
+        Event("water_drunk", datetime(2026, 10, 25, 11, 0), {"stretch_s": 3600}),
+        Event("unlock", datetime(2026, 10, 25, 11, 5), {"method": "\ud800"}),
+    ])
+    rows = db.db.execute("SELECT kind, payload FROM events ORDER BY id").fetchall()
+    assert len(rows) == 2
+    assert [kind for kind, _ in rows] == ["water_drunk", "unlock"]
+    assert "\\ud800" in rows[1][1]
+    db.log([Event("unlock", datetime(2026, 10, 25, 12, 0), {"method": "usb_code"})])
+    assert db.db.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 3
+    db.close()
+
+
+def test_a_sqlite_error_still_raises_from_log(tmp_path):
+    """Ошибка sqlite3 по-прежнему поднимается наружу: суррогатом её не заменяем."""
+    db = make_store(tmp_path)
+    db.db.execute("DROP TABLE events")
+    with pytest.raises(sqlite3.Error):
+        db.log([Event("unlock", datetime(2026, 10, 25, 12, 0), {"method": "usb_code"})])
     db.close()

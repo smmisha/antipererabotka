@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from app.config import Settings, short_settings
 from app.core import CODE_ALPHABET, Core, bypass_event, flash_code, flash_window, key_hash, key_matches, restored_active, usb_key_allowed
 
-NORMAL = Settings()
+NORMAL = Settings(break_interval_min=60)  # тесты ниже проверяют именно 60 минут; умолчание теперь 30
 
 
 class Ticker:

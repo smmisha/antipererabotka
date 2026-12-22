@@ -2,7 +2,7 @@
 
 Черновик для публикации. Перед публикацией проверь каждый пункт на своём компьютере и заполни квадратные скобки.
 
-Версия приложения: 1.0.0.0. Дата: [дата публикации]. Разработчик: socialmediamisha. Контакт: [почта или страница поддержки].
+Версия приложения: 1.0.3.0. Дата: [дата публикации]. Разработчик: [имя издателя из Partner Center]. Контакт: [почта или страница поддержки].
 
 ## Коротко
 
@@ -10,12 +10,14 @@
 
 ## Какие данные хранятся и где
 
-Все файлы лежат в папке `%LOCALAPPDATA%\antipererabotka`. Тестовый профиль пишет в подпапку `test`.
+В версии из Microsoft Store файлы лежат в закрытой папке пакета внутри `%LOCALAPPDATA%\Packages`, её создаёт Windows. В версии не из Store все файлы лежат в папке `%LOCALAPPDATA%\antipererabotka`. Тестовый профиль пишет в подпапку `test`.
+
+[Проверь перед публикацией: если на компьютере уже стоит версия не из Store, Store-версия меняет существующие файлы в `%LOCALAPPDATA%\antipererabotka` на месте. На машине не проверено, см. submission.md, раздел 2.]
 
 | Файл | Что внутри | Для чего |
 |---|---|---|
-| config.json | Настройки, язык, твои правки текстов и SHA-256-хэш USB-ключа. Сам ключ в этом файле не хранится | Работа приложения |
-| antipererabotka.sqlite3 | Журнал событий: время и тип события (перерыв показан, вода выпита, перерыв отложен, блокировка, разблокировка, сон, пауза медиа, перерыв отложен из-за звонка, запуск, изменение настроек, режим «ИИ»). Итоги активного времени и состояние приложения | Статистика и отчёт за день |
+| config.json | Настройки, язык, твои правки текстов и SHA-256-хэш USB-ключа. Сам ключ в этом файле не хранится. Если файл был повреждён и ты подтвердил замену, прежний файл сохраняется рядом как `config.json.bak` | Работа приложения |
+| antipererabotka.sqlite3 | Журнал событий: время и тип события (перерыв показан, вода выпита, перерыв отложен, блокировка, разблокировка, сон, пауза медиа, перерыв отложен из-за звонка, запуск, изменение настроек, режим «ИИ», перевод часов, обход блокировки, смена часового пояса, сбой с выключением блокировки, ошибка в файле настроек, USB-ключ записан на флешку, принят аварийный код, первая настройка с ночью до утра без блокировки, настройки отложены до утра или отложенная правка отменена, пауза медиа пропущена из-за звонка). Итоги активного времени и состояние приложения | Статистика и отчёт за день |
 | error.log | Тексты ошибок и трассировки. Могут содержать пути к файлам на твоём компьютере | Диагностика |
 
 В журнале нет нажатий клавиш, содержимого экрана, названий окон, имён файлов и содержимого медиа.
@@ -43,7 +45,7 @@
 
 ## Клавиатура и мышь
 
-Для определения простоя приложение использует только время последнего действия. Во время перерыва и блокировки оно видит нажатия клавиш только затем, чтобы заблокировать сочетания Win, Alt+Tab, Alt+F4, Alt+Esc и Ctrl+Esc. Нажатия не записываются и не передаются.
+Для определения простоя приложение использует только время последнего действия с клавиатуры или мыши. Какие клавиши нажаты, приложение не записывает. Во время перерыва и блокировки оно включает перехват клавиатуры: получает каждое нажатие, но блокирует только сочетания Win, Alt+Tab, Alt+F4, Alt+Esc, Ctrl+Esc и Ctrl+Shift+Esc, остальные нажатия пропускает. Нажатия нигде не сохраняются и не передаются.
 
 ## Медиа
 
@@ -58,14 +60,14 @@
 ## Хранение и удаление
 
 - Данные лежат на твоём компьютере, пока ты их не удалишь.
-- Очистить журнал можно: закрой приложение и удали файл `antipererabotka.sqlite3`. Чтобы удалить всё, удали папку `%LOCALAPPDATA%\antipererabotka`.
-- [Проверь перед публикацией: удаление приложения через Параметры Windows эту папку не удаляет. См. submission.md, раздел 2.]
+- Очистить журнал можно: останови программу в Диспетчере задач (процесс `antipererabotka.exe`) и удали файл `antipererabotka.sqlite3`. Если после неё остался процесс `pythonw.exe` (окна приложения показываются из него), заверши и его в Диспетчере задач. Во время показа перерыва и ночной блокировки сочетания Ctrl+Esc и Ctrl+Shift+Esc заблокированы, поэтому Диспетчер задач этим сочетанием в эти минуты не открывается. Чтобы удалить всё, удали папку с данными (см. раздел «Какие данные хранятся и где»).
+- [Проверь перед публикацией: что происходит с папкой с данными при удалении приложения через Параметры Windows, не проверено. См. submission.md, раздел 2.]
 
 ## Твои возможности
 
 - Выключить проверку веб-камерой и режим «ИИ работает ночью» в настройках.
 - Удалить журнал или папку с данными.
-- Удалить приложение через Параметры Windows.
+- Удалить приложение через Параметры Windows, раздел «Приложения».
 
 ## Изменения
 
@@ -77,7 +79,7 @@
 
 Draft for publication. Before publishing, check each statement on your own computer and fill in the brackets.
 
-App version: 1.0.0.0. Date: [publication date]. Developer: socialmediamisha. Contact: [email or support page].
+App version: 1.0.3.0. Date: [publication date]. Developer: [publisher name from Partner Center]. Contact: [email or support page].
 
 ## In short
 
@@ -85,12 +87,14 @@ Antipererabotka works only on your computer. It does not connect to the internet
 
 ## What data is stored and where
 
-All files are in `%LOCALAPPDATA%\antipererabotka`. The test profile writes to the `test` subfolder.
+In the Microsoft Store version, files are in a closed package folder inside `%LOCALAPPDATA%\Packages`, which Windows creates. In the version not from the Store, all files are in `%LOCALAPPDATA%\antipererabotka`. The test profile writes to the `test` subfolder.
+
+[Check before publishing: if the version not from the Store is already installed on the computer, the Store version changes the existing files in `%LOCALAPPDATA%\antipererabotka` in place. Not verified on a machine, see submission.md, section 2.]
 
 | File | Contents | Purpose |
 |---|---|---|
-| config.json | Settings, language, your text edits and the SHA-256 hash of the USB key. The key itself is not stored in this file | Operation of the app |
-| antipererabotka.sqlite3 | Event journal: time and type of events (break shown, water drunk, break snoozed, lock, unlock, sleep, media paused, break postponed because of a call, start, settings change, AI mode). Totals of active time and the app state | Statistics and the daily report |
+| config.json | Settings, language, your text edits and the SHA-256 hash of the USB key. The key itself is not stored in this file. If the file was damaged and you agreed to replace it, the old file is kept next to it as `config.json.bak` | Operation of the app |
+| antipererabotka.sqlite3 | Event journal: time and type of events (break shown, water drunk, break snoozed, lock, unlock, sleep, media paused, break postponed because of a call, start, settings change, AI mode, clock change, lock bypass, time zone change, failsafe (lock turned off after 10 failures in a row), settings file error, USB key written to a flash drive, emergency code accepted, first setup with night not locked until morning, settings postponed until morning or a postponed change cancelled, media pause skipped because of a call). Totals of active time and the app state | Statistics and the daily report |
 | error.log | Error messages and tracebacks; may contain file paths on your computer | Diagnostics |
 
 The journal contains no keystrokes, screen content, window titles, file names or media content.
@@ -118,7 +122,7 @@ To avoid showing a break during a call, the app reads the Windows access log for
 
 ## Keyboard and mouse
 
-The app only knows the time of the last input, to detect idle time. Keystrokes are not recorded. During breaks and locks it blocks the Windows key, Alt+Tab, Alt+F4, Alt+Esc and Ctrl+Esc; it does not read or store other input.
+The app only knows the time of the last keyboard or mouse input, to detect idle time. It does not record which keys are pressed. During breaks and locks it installs a keyboard hook: it receives every key press, but blocks only the Windows key, Alt+Tab, Alt+F4, Alt+Esc, Ctrl+Esc and Ctrl+Shift+Esc, and passes the other presses on. Key presses are not stored or sent anywhere.
 
 ## Media
 
@@ -133,14 +137,14 @@ During breaks and locks the app pauses Windows media sessions that report playin
 ## Storage and deletion
 
 - Data stays on your computer until you delete it.
-- To clear the journal, close the app and delete `antipererabotka.sqlite3`. To remove everything, delete the folder `%LOCALAPPDATA%\antipererabotka`.
-- [Check before publishing: removing the app through Windows Settings does not delete this folder. See submission.md, section 2.]
+- To clear the journal, stop the app in Task Manager (process `antipererabotka.exe`) and delete `antipererabotka.sqlite3`. If the `pythonw.exe` process is still running after it (the app's windows are shown from it), end that process in Task Manager too. During the display of a break and the night lock, Ctrl+Esc and Ctrl+Shift+Esc are blocked, so Task Manager cannot be opened with that combination during those minutes. To remove everything, delete the data folder (see "What data is stored and where").
+- [Check before publishing: whether the data folder is deleted when the app is removed through Windows Settings has not been verified. See submission.md, section 2.]
 
 ## Your choices
 
 - Turn off the webcam check and the "AI works at night" mode in Settings.
 - Delete the journal or the data folder.
-- Uninstall the app from Windows Settings.
+- Uninstall the app from Windows Settings, Apps section.
 
 ## Changes
 

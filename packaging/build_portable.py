@@ -154,7 +154,7 @@ def make_setup(package: Path, version: str) -> Path:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Собрать портативную сборку: zip для передачи другим людям.")
-    parser.add_argument("--version", default="1.0.0", help="три числа через точки, по умолчанию 1.0.0")
+    parser.add_argument("--version", default="1.0.3", help="три числа через точки, по умолчанию 1.0.3")
     args = parser.parse_args()
     if not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
         parser.error("версия: три числа через точки, например 1.0.0")

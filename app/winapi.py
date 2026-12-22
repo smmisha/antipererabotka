@@ -6,6 +6,7 @@ import ctypes
 import os
 import subprocess
 import threading
+import time
 import winreg
 from ctypes import wintypes
 from datetime import datetime
@@ -18,6 +19,9 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 powrprof = ctypes.WinDLL("powrprof", use_last_error=True)
 shcore = ctypes.WinDLL("shcore", use_last_error=True)
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+ntdll = ctypes.WinDLL("ntdll", use_last_error=True)
+ntdll.NtQuerySystemInformation.restype = ctypes.c_long
+ntdll.NtQuerySystemInformation.argtypes = [ctypes.c_int, ctypes.c_void_p, wintypes.ULONG, ctypes.POINTER(wintypes.ULONG)]
 
 KEY_FILE = "antipererabotka.key"
 CONSENT_STORE = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore"
@@ -140,12 +144,30 @@ APP_USER_MODEL_ID = "Antipererabotka.Overwork"  # по нему Windows груп
 APPMODEL_ERROR_NO_PACKAGE = 15700  # GetCurrentPackageFullName: процесс запущен не из пакета MSIX
 
 
+def is_packaged() -> bool:
+    """Программа запущена из пакета MSIX: у пакета свои идентичность и папка данных."""
+    length = wintypes.UINT(0)
+    return kernel32.GetCurrentPackageFullName(ctypes.byref(length), None) != APPMODEL_ERROR_NO_PACKAGE
+
+
 def set_app_id() -> None:
     """Свой AppUserModelID. Без него панель задач показывает значок pythonw.exe, даже если у окон свой значок.
     Из MSIX-пакета идентичность задаёт манифест, там ничего не меняем. Вызывать до создания первого окна."""
-    length = wintypes.UINT(0)
-    if kernel32.GetCurrentPackageFullName(ctypes.byref(length), None) == APPMODEL_ERROR_NO_PACKAGE:
+    if not is_packaged():
         shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+
+
+def register_restart(args: list[str]) -> bool:
+    """Просит Windows запускать программу снова после сбоя, зависания, обновления или перезагрузки. args — аргументы без имени программы,
+    как у запущенного процесса: для exe-запуска это путь к exe, для `-m app` — `-m app`. Блокировку регистрация не сохраняет сама:
+    она возвращает программу, а экран блокировки строится заново по журналу. True — Windows приняла регистрацию. В пакете MSIX не регистрируем: False."""
+    try:
+        if is_packaged():  # в MSIX перезапуск не проверен: как Windows запустит пакетный процесс снова, документация не говорит (RELEASE_CHECKLIST.md)
+            return False
+        command_line = subprocess.list2cmdline(args) or None  # None — без аргументов
+        return kernel32.RegisterApplicationRestart(command_line, 0) == 0  # 0 — перезапуск во всех случаях, S_OK
+    except (AttributeError, OSError):  # старая Windows без этой функции: программа работает и без перезапуска
+        return False
 
 
 def ui_language() -> str:
@@ -225,6 +247,46 @@ def tick_ms() -> int:
     return int(kernel32.GetTickCount64())
 
 
+_SYSTEM_PROCESS_INFORMATION = 5  # класс NtQuerySystemInformation: список процессов
+_STATUS_INFO_LENGTH_MISMATCH = 0xC0000004
+_SYSTEM_PID = 4  # процесс System: создаётся при загрузке
+_FILETIME_2000 = 125911584000000000  # 1 января 2000 года в 100-нс от 1601 года: раньше значение не годится
+_boot_marker: int | None = None
+
+
+def boot_marker() -> int | None:
+    """Метка загрузки Windows: время создания процесса System (PID 4), FILETIME в 100-нс. Задаётся при загрузке и от часов не зависит.
+    None — прочитать не вышло: тогда перезагрузку по этой метке не проверить. Читается из списка процессов, прав администратора не нужно."""
+    global _boot_marker
+    if _boot_marker is None:
+        _boot_marker = _read_system_created()
+    return _boot_marker
+
+
+def _read_system_created() -> int | None:
+    size = 1 << 18
+    for _ in range(3):
+        buf = ctypes.create_string_buffer(size)
+        need = wintypes.ULONG(0)
+        status = ntdll.NtQuerySystemInformation(_SYSTEM_PROCESS_INFORMATION, buf, size, ctypes.byref(need))
+        if (status & 0xFFFFFFFF) == _STATUS_INFO_LENGTH_MISMATCH:  # буфер мал: повторяем с размером, который назвала система
+            size = max(size * 2, need.value + 4096)
+            continue
+        if status != 0:
+            return None
+        raw = buf.raw[: need.value]
+        off = 0
+        while off + 0x58 <= len(raw):  # запись процесса, x64: CreateTime на 0x20, UniqueProcessId на 0x50
+            if int.from_bytes(raw[off + 0x50 : off + 0x58], "little") == _SYSTEM_PID:
+                created = int.from_bytes(raw[off + 0x20 : off + 0x28], "little", signed=True)
+                return created if created > _FILETIME_2000 else None
+            nxt = int.from_bytes(raw[off : off + 4], "little")
+            if nxt == 0:
+                break
+            off += nxt
+    return None
+
+
 def idle_seconds() -> float:
     info = _LASTINPUTINFO()
     info.cbSize = ctypes.sizeof(info)
@@ -278,11 +340,21 @@ def read_key(root: str) -> str | None:
 
 
 def write_key(root: str, secret: str) -> Path:
+    """Пишет во временный файл и подменяет им прежний ключ: сбой записи не оставляет флешку без рабочего ключа."""
     path = Path(root) / KEY_FILE
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(secret + "\n")
-        f.flush()
-        os.fsync(f.fileno())
+    tmp = path.with_name(KEY_FILE + ".tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(secret + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
     return path
 
 
@@ -447,23 +519,39 @@ def _blocked(vk: int, flags: int) -> bool:
 class KeyboardGuard:
     """Блокирует Win, Alt+Tab, Alt+F4, Alt+Esc, Ctrl+Esc. Работает в своём потоке с циклом сообщений."""
 
+    RETRY_S = 10.0  # после неудачной установки хук пробуем снова не чаще раза в десять секунд
+
     def __init__(self) -> None:
         self._proc = HOOKPROC(self._hook)  # ссылку держим всё время, иначе хук упадёт
         self._thread: threading.Thread | None = None
         self._thread_id = 0
         self._ready = threading.Event()
+        self._hooked = False  # SetWindowsHookExW вернул дескриптор
+        self.failed = False  # последняя попытка не установила хук
+        self._retry_at = 0.0
 
     @property
     def active(self) -> bool:
-        return self._thread is not None
+        """Хук клавиатуры установлен. Поток без хука ничего не перехватывает, поэтому его не считаем."""
+        return self._thread is not None and self._hooked
 
-    def start(self) -> None:
-        if self._thread is not None:
-            return
+    def start(self) -> bool:
+        """True — хук установлен. False — не установлен или пробовать сейчас рано (после неудачи)."""
+        if self.active:
+            return True
+        if self._thread is not None and self._thread.is_alive():
+            return False  # поток ещё ставит хук (или ждёт сообщения без хука): второй не запускаем
+        if self.failed and time.monotonic() < self._retry_at:
+            return False
         self._ready.clear()
+        self._hooked = False
         self._thread = threading.Thread(target=self._run, name="keyboard-guard", daemon=True)
         self._thread.start()
         self._ready.wait(5)
+        self.failed = not self._hooked
+        if self.failed:
+            self._retry_at = time.monotonic() + self.RETRY_S
+        return self.active
 
     def stop(self) -> None:
         if self._thread is None:
@@ -471,6 +559,7 @@ class KeyboardGuard:
         user32.PostThreadMessageW(self._thread_id, WM_QUIT, 0, 0)
         self._thread.join(5)
         self._thread = None
+        self._hooked = False
 
     def _hook(self, n_code, w_param, l_param):
         if n_code == 0:
@@ -482,7 +571,10 @@ class KeyboardGuard:
     def _run(self) -> None:
         self._thread_id = kernel32.GetCurrentThreadId()
         hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._proc, kernel32.GetModuleHandleW(None), 0)
+        self._hooked = bool(hook)
         self._ready.set()
+        if not hook:
+            return  # хук не установлен: цикл сообщений здесь ни к чему, поток завершается, active остаётся False
         msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
             pass

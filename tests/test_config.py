@@ -5,15 +5,23 @@ import json
 
 import pytest
 
-from app.config import DEFAULT_TEXTS, Config, ConfigError, Settings, load, load_for_start, save, set_language, short_settings, validate
+from app.config import DEFAULT_TEXTS, Config, ConfigError, Settings, existing_install_settings, load, load_for_start, save, set_language, short_settings, validate
 from app.texts import EN, OLD_RU_TEXTS, UK
 
 APP = Path(__file__).resolve().parents[1] / "app"
 
 
+def test_new_install_gets_thirty_minutes_and_existing_install_settings_keep_sixty(tmp_path):
+    """Новая установка получает 30 минут; установка без сохранённого интервала, которая уже работала, остаётся на 60 (§5.4)."""
+    path = tmp_path / "config.json"
+    save(path, Config())
+    assert load(path).settings.break_interval_min == 30
+    assert existing_install_settings() == Settings(break_interval_min=60)
+
+
 def test_defaults_match_the_spec():
     s = Settings()
-    assert s.break_interval_min == 60
+    assert s.break_interval_min == 30
     assert s.break_min_lock_s == 300
     assert s.snooze_min == 10
     assert s.idle_reset_min == 5
@@ -112,7 +120,7 @@ def test_every_text_the_app_formats_is_checked_for_placeholders():
 def test_file_saved_with_a_byte_order_mark_loads(tmp_path):
     path = tmp_path / "config.json"
     path.write_text("﻿" + json.dumps({"settings": {}}), encoding="utf-8")  # PowerShell 5.1 пишет BOM
-    assert load(path).settings == Settings()
+    assert load(path).settings == Settings(break_interval_min=60)  # в файле нет интервала: прежние 60 минут (см. _check_settings)
 
 
 def test_invalid_text_is_rejected(tmp_path):
@@ -349,8 +357,17 @@ def test_valid_ai_settings_are_read(tmp_path):
 
 def test_ai_settings_survive_save_and_load(tmp_path):
     path = tmp_path / "config.json"
-    save(path, Config())
-    assert load(path).settings == Settings()
+    chosen = Settings(
+        ai_mode_enabled=False,
+        ai_cap_time="07:15",
+        ai_quiet_min=7,
+        ai_poll_s=20,
+        ai_cpu_pct=9,
+        ai_io_kb=350,
+        ai_processes=("Code.exe", "claude.exe"),
+    )
+    save(path, Config(settings=chosen))
+    assert load(path).settings == chosen
 
 
 KEY = "ab" * 32  # отпечаток ключа в config.json: сам ключ на флешке, здесь важно только его наличие
@@ -383,3 +400,39 @@ def test_zero_survives_save_and_an_absent_field_gets_its_default(tmp_path):
 def test_limits_inside_the_old_range_still_load(tmp_path):
     cfg = load(write_config(tmp_path, {"settings": {"flash_unlocks_per_night": 1, "emergency_unlocks_per_night": 50, "emergency_wait_min": 60}}))
     assert (cfg.settings.flash_unlocks_per_night, cfg.settings.emergency_unlocks_per_night, cfg.settings.emergency_wait_min) == (1, 50, 60)
+
+
+def test_a_file_without_a_break_interval_keeps_the_old_sixty(tmp_path):
+    """§5.4: интервал существующих установок не меняем. Новое умолчание 30 — для новых установок, а файл без ключа читается с прежними 60."""
+    from app.config import settings_payload
+
+    settings = settings_payload(Settings())
+    del settings["break_interval_min"]
+    path = tmp_path / "config.json"
+    path.write_text(__import__("json").dumps({"settings": settings}), encoding="utf-8")
+    assert load(path).settings.break_interval_min == 60
+    assert load_for_start(tmp_path / "missing.json")[0].settings.break_interval_min == 30  # новая установка
+
+
+def test_broken_file_keeps_the_key_hash_for_the_stick(tmp_path):
+    """Испорченный JSON: отпечаток ключа из файла остаётся в настройках запуска. «Заменить файл» его не стирает, и ключ на флешке работает."""
+    path = tmp_path / "config.json"
+    digest = "ab" * 32
+    path.write_text('{"settings": {}, "usb_key_sha256": "' + digest + '",}', encoding="utf-8")  # лишняя запятая
+    cfg, error = load_for_start(path)
+    assert error
+    assert cfg.usb_key_sha256 == digest
+    save(path, cfg)
+    assert json.loads(path.read_text(encoding="utf-8"))["usb_key_sha256"] == digest
+
+
+def test_morning_before_eight_needs_no_ai_cap_in_the_file(tmp_path):
+    """Файл без срока ИИ с утром раньше 08:00: срок идёт от утра. Раньше общий 08:00 делал такой файл неверным."""
+    from app.config import settings_payload
+
+    settings = settings_payload(Settings())
+    settings["morning_time"] = "07:00"
+    del settings["ai_cap_time"]
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"settings": settings}), encoding="utf-8")
+    assert load(path).settings.ai_cap_time == "07:00"

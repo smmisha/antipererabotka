@@ -26,9 +26,15 @@ CREATE TABLE IF NOT EXISTS heartbeat (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     ts TEXT NOT NULL,
     state TEXT NOT NULL,
-    active_s REAL NOT NULL
+    active_s REAL NOT NULL,
+    wall REAL,
+    ticks INTEGER,
+    boot INTEGER
 );
 """
+# Столбцы перевода часов: в журнале старой версии их нет, добавляем при открытии (см. Storage._add_clock_columns).
+CLOCK_COLUMNS = (("wall", "REAL"), ("ticks", "INTEGER"), ("boot", "INTEGER"))
+CLOCK_WALL_MAX = 4102444800.0  # 1 января 2100 года: время прошло дальше — значение испорчено
 
 
 # События, которые означают штатный конец блокировки после heartbeat.
@@ -96,6 +102,11 @@ def _encodable(text: str) -> bool:
     return True
 
 
+def _safe_text(text: str) -> str:
+    """Одиночный суррогат (\\ud800) заменяется escape-текстом: событие с ним остаётся в журнале, пакет не откатывается."""
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def _load(payload) -> object:
     """Данные события из JSON. Испорченный текст, вложенность глубже, чем выдерживает разбор, и значение, которое нельзя записать обратно, дают ValueError: строка пропускается, запуск не падает."""
     try:
@@ -125,15 +136,29 @@ class Storage:
         self.db = sqlite3.connect(path, timeout=5)
         self.db.text_factory = _text  # байты не UTF-8 не роняют выборку (см. _text)
         self.db.executescript(SCHEMA)
+        self._add_clock_columns()
+
+    def _add_clock_columns(self) -> None:
+        """Журнал старой версии: в heartbeat нет столбцов времени и тиков. Добавляем их пустыми: старые строки без них и без проверки.
+        Старая версия пишет heartbeat именованными столбцами, поэтому новые столбцы ей не мешают."""
+        have = {row[1] for row in self.db.execute("PRAGMA table_info(heartbeat)")}
+        for name, kind in CLOCK_COLUMNS:
+            if name not in have:
+                self.db.execute(f"ALTER TABLE heartbeat ADD COLUMN {name} {kind}")
+        self.db.commit()
 
     def close(self) -> None:
         self.db.commit()
         self.db.close()
 
     def log(self, events: list[Event]) -> None:
-        rows = [(_ts(e.at), e.kind, json.dumps(e.payload, ensure_ascii=False)) for e in events]
-        self.db.executemany("INSERT INTO events (ts, kind, payload) VALUES (?, ?, ?)", rows)
-        self.db.commit()
+        rows = [(_ts(e.at), e.kind, _safe_text(json.dumps(e.payload, ensure_ascii=False))) for e in events]
+        try:
+            self.db.executemany("INSERT INTO events (ts, kind, payload) VALUES (?, ?, ?)", rows)
+            self.db.commit()
+        except sqlite3.Error:
+            self.db.rollback()  # часть строк не должна остаться незафиксированной: повтор записал бы их второй раз
+            raise
 
     def events(self, start: datetime, end: datetime) -> list[tuple[datetime, str, dict]]:
         """Окно отбирается по тексту времени: строка с поясом, записанная вне окна по тексту, сюда не попадает, даже если её местное время внутри.
@@ -156,11 +181,13 @@ class Storage:
         out.sort(key=lambda row: row[0])  # строки с поясом переведены: порядок по местному времени, а не по тексту из SQL
         return out
 
-    def events_since(self, kinds: tuple[str, ...], since: datetime, after_id: int = 0) -> list[tuple[datetime, str, dict]]:
+    def events_since(self, kinds: tuple[str, ...], since: datetime, after_id: int = 0, keep_damaged: tuple[str, ...] = ()) -> list[tuple[datetime, str, dict]]:
         """События перечисленных видов, начиная с since. Нужны, чтобы после перезапуска вернуть счётчики ночи.
         after_id — только записи с большим номером: до смены пояса ночь записана по прежним часам.
         Окно отбирается по тексту времени, как в events: строка с поясом вне него по тексту пропускается, даже если её местное время внутри.
-        Строка, у которой время записано не текстом, не отбирается: её число даёт bad_time_rows()."""
+        Строка, у которой время записано не текстом, не отбирается: её число даёт bad_time_rows().
+        Строка с испорченным JSON пропускается, кроме видов из keep_damaged: их событие произошло (сохранённые настройки, принятый код),
+        поэтому такая строка остаётся с данными {}, как в events()."""
         marks = ", ".join("?" for _ in kinds)
         rows = self.db.execute(
             f"SELECT ts, kind, payload FROM events WHERE typeof(ts) = 'text' AND ts >= ? AND id > ? AND kind IN ({marks}) ORDER BY id",
@@ -169,9 +196,16 @@ class Storage:
         out = []
         for ts, kind, payload in rows:  # порядок записи, а не времени: после отката часов время идёт назад
             try:
-                out.append((readable_time(ts), kind, _load(payload)))
-            except ValueError:  # повреждённая строка не должна мешать запуску
+                when = readable_time(ts)
+            except ValueError:  # строка без читаемого времени не попадает ни в одно окно: пропускаем
                 continue
+            try:
+                data = _load(payload)
+            except ValueError:
+                if kind not in keep_damaged:
+                    continue  # как и раньше: строка с битым JSON не отдаётся
+                data = {}
+            out.append((when, kind, data))
         return out
 
     def bad_time_rows(self) -> int:
@@ -179,15 +213,22 @@ class Storage:
         return self.db.execute("SELECT COUNT(*) FROM events WHERE typeof(ts) <> 'text'").fetchone()[0]
 
     def zone_change_id(self) -> int:
-        """Номер последней смены пояса с читаемым временем, 0 если её не было. Строка смены с нечитаемым временем не действует: как и другие испорченные строки, она пропускается."""
+        """Номер последней смены пояса с читаемым временем, 0 если её не было. От неё считаются попытки ночи (записи до смены записаны по прежним часам)."""
         for row_id, ts in self.db.execute("SELECT id, ts FROM events WHERE kind = 'timezone_changed' ORDER BY id DESC"):
             if _readable(ts):
                 return row_id
         return 0
 
+    def zone_row_id(self) -> int:
+        """Номер последней строки смены пояса, читаемой или нет, 0 если их нет. Окно разблокировки после неё не восстанавливается:
+        строка с нечитаемым временем закрывает ворота, но попыток не сбрасывает (см. zone_change_id)."""
+        row = self.db.execute("SELECT MAX(id) FROM events WHERE kind = 'timezone_changed'").fetchone()
+        return row[0] or 0
+
     def last_zone(self) -> str | None:
-        """Пояс, по которому шло расписание: из последней читаемой записи settings_loaded или timezone_changed. None — читаемой записи нет или в ней нет пояса.
-        Запись с нечитаемым временем или испорченными данными пропускается: берётся предыдущая. Иначе ночное удержание пояса могло бы не сработать."""
+        """Пояс, по которому шло расписание: из последней читаемой записи settings_loaded или timezone_changed, в которой он есть.
+        None — такой записи нет. Запись с нечитаемым временем, испорченными данными или без пояса пропускается: берётся предыдущая.
+        Иначе запись без пояса снимала бы ночное удержание пояса."""
         rows = self.db.execute("SELECT ts, kind, payload FROM events WHERE kind IN ('settings_loaded', 'timezone_changed') ORDER BY id DESC")
         for ts, kind, payload in rows:
             if not _readable(ts):
@@ -199,7 +240,8 @@ class Storage:
             if not isinstance(data, dict):
                 continue
             zone = data.get("to" if kind == "timezone_changed" else "time_zone")
-            return zone if isinstance(zone, str) and zone else None  # читаемая запись без пояса: None, как и раньше
+            if isinstance(zone, str) and zone:
+                return zone
         return None
 
     def has_history(self) -> bool:
@@ -231,12 +273,25 @@ class Storage:
                 continue
         return out
 
-    def beat(self, at: datetime, state: str, active_s: float) -> None:
+    def beat(self, at: datetime, state: str, active_s: float, wall: float | None = None, ticks: int | None = None, boot: int | None = None) -> None:
+        """wall — time.time(), ticks — GetTickCount64, boot — метка загрузки Windows, все в один момент: по ним при запуске видно перевод часов и перезагрузку. Без них строка без этой проверки."""
         self.db.execute(
-            "INSERT OR REPLACE INTO heartbeat (id, ts, state, active_s) VALUES (1, ?, ?, ?)",
-            (_ts(at), state, active_s),
+            "INSERT OR REPLACE INTO heartbeat (id, ts, state, active_s, wall, ticks, boot) VALUES (1, ?, ?, ?, ?, ?, ?)",
+            (_ts(at), state, active_s, wall, ticks, boot),
         )
         self.db.commit()
+
+    def last_clock(self) -> tuple[float, int, int] | None:
+        """time.time(), GetTickCount64 и метка загрузки с последнего heartbeat. None — их нет (строка старой версии) или значения не годятся: перевод часов при запуске тогда не ищем."""
+        row = self.db.execute("SELECT wall, ticks, boot FROM heartbeat WHERE id = 1").fetchone()
+        if row is None:
+            return None
+        wall, ticks, boot = row
+        if not isinstance(wall, (int, float)) or not isinstance(ticks, int) or not isinstance(boot, int):
+            return None
+        if not 0 < wall < CLOCK_WALL_MAX or ticks < 0 or boot <= 0:  # NaN сюда не попадает: сравнение с ним ложно
+            return None
+        return float(wall), ticks, boot
 
     def last_beat(self) -> tuple[datetime, str, float] | None:
         """Последний heartbeat. Испорченная строка даёт ValueError: запуск пишет причину в error.log и идёт без heartbeat.

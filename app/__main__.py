@@ -22,6 +22,17 @@ MUTEX_NORMAL = "Local\\antipererabotka-main"
 MUTEX_TEST = "Local\\antipererabotka-test"
 
 
+def restore_journal_settings(cfg_path: Path, cfg: config.Config, storage: Storage) -> None:
+    """config.json только что создан с умолчаниями, а журнал помнит настройки: записываем последние запрошенные
+    (отложенные, если есть, иначе действующие). Иначе запуск применил бы умолчания или отменил отложенное (§5.4).
+    Без настроек в журнале файл не трогаем: это новая установка."""
+    applied, pending = Runtime.journal_settings(storage, bool(cfg.usb_key_sha256))
+    latest = pending[0] if pending is not None else applied
+    if latest is not None and latest != cfg.settings:
+        cfg.settings = latest
+        config.save(cfg_path, cfg)
+
+
 def open_storage(path: Path) -> Storage:
     """Журнал нужен, но блокировка не должна пропадать из-за него: если файл не открылся, работаем в памяти и пишем причину."""
     try:
@@ -37,9 +48,22 @@ def is_first_run(cfg_existed: bool, storage: Storage) -> bool:
 
 
 def make_usb_key(target: str, test: bool) -> int:
-    """Команда из PowerShell. То же самое делает кнопка в окне настроек."""
-    cfg_path = config.data_dir(test) / config.CONFIG_NAME
-    done, message = usbkey.create(target, cfg_path, datetime.now(), test, language=winapi.ui_language())
+    """Команда из PowerShell. То же самое делает кнопка в окне настроек, которая передаёт действующие настройки.
+    Здесь их берём из журнала, как при запуске: файл, сохранённый ночью, действует с утра, и окно создания ключа по нему не открывается."""
+    data = config.data_dir(test)
+    cfg_path = data / config.CONFIG_NAME
+    active = None
+    if not test:
+        cfg_existed = cfg_path.exists()  # раньше загрузки: та создаёт файл по умолчанию
+        cfg, _ = config.load_for_start(cfg_path, winapi.ui_language())
+        storage = open_storage(data / config.DB_NAME)
+        try:
+            if not cfg_existed:
+                restore_journal_settings(cfg_path, cfg, storage)  # файл только что создан с умолчаниями: берём последние запрошенные настройки из журнала
+            active = Runtime.active_settings(storage, cfg.settings, bool(cfg.usb_key_sha256))
+        finally:
+            storage.close()
+    done, message = usbkey.create(target, cfg_path, datetime.now(), test, active=active, language=winapi.ui_language())
     print(message)
     return 0 if done else 1
 
@@ -65,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--test-key-dir", metavar="ПАПКА", help="тест: папка, которая считается съёмным диском")
     parser.add_argument("--ai-watch", action="store_true", help="калибровка порогов ИИ: писать ai_watch.log (только с --test)")
     args = parser.parse_args(argv)
+    if args.test_key_dir is not None and not args.test:
+        parser.error("--test-key-dir работает только вместе с --test")
     if args.make_usb_key:
         return make_usb_key(args.make_usb_key, args.test)
     if args.ai_watch:
@@ -82,7 +108,11 @@ def main(argv: list[str] | None = None) -> int:
     instance = winapi.single_instance(MUTEX_TEST if args.test else MUTEX_NORMAL)
     if instance is None:
         return 0
+    if not args.test:  # после перезагрузки или сбоя Windows запустит программу снова той же командой
+        winapi.register_restart(sys.orig_argv[1:])
     storage = open_storage(data / config.DB_NAME)
+    if not cfg_existed and not args.test:
+        restore_journal_settings(cfg_path, cfg, storage)
     first_run = is_first_run(cfg_existed, storage)
     root = tk.Tk()
     root.withdraw()

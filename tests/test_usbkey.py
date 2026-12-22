@@ -38,6 +38,20 @@ def test_key_is_written_and_its_hash_saved(stick):
     assert str(folder / winapi.KEY_FILE) in message
 
 
+def test_failed_write_keeps_the_old_key_on_the_stick(tmp_path, monkeypatch):
+    """Сбой при записи (флешку вынули, данные не дописались) не трогает прежний ключ: он остаётся на флешке, временного файла не остаётся."""
+    (tmp_path / winapi.KEY_FILE).write_text("old-key\n", encoding="utf-8")
+
+    def failing_fsync(fd):
+        raise OSError("флешку вынули")
+
+    monkeypatch.setattr(winapi.os, "fsync", failing_fsync)
+    with pytest.raises(OSError):
+        winapi.write_key(str(tmp_path), "new-key")
+    assert (tmp_path / winapi.KEY_FILE).read_text(encoding="utf-8") == "old-key\n"
+    assert not (tmp_path / (winapi.KEY_FILE + ".tmp")).exists()
+
+
 def test_drive_letter_in_normal_mode(tmp_path, drive_z):
     done, message = usbkey.create("z:", tmp_path / config.CONFIG_NAME, DAY, False)
     assert done, message
@@ -109,6 +123,21 @@ def test_broken_settings_file_is_not_touched(stick):
     assert not done and "config.json" in message
     assert cfg_path.read_text(encoding="utf-8") == "{"
     assert not (folder / winapi.KEY_FILE).exists()
+
+
+def test_settings_file_failure_leaves_the_stick_alone(tmp_path, monkeypatch, drive_z):
+    """Раньше флешка писалась первой: сбой файла настроек оставлял новый ключ на флешке при прежнем отпечатке в файле."""
+    cfg_path = tmp_path / config.CONFIG_NAME
+    config.save(cfg_path, Config(usb_key_sha256="прежний"))
+
+    def failing_save(path, cfg):
+        raise PermissionError("файл занят")
+
+    monkeypatch.setattr(config, "save", failing_save)
+    done, message = usbkey.create("Z:", cfg_path, DAY, False)
+    assert not done and "файл занят" in message
+    assert drive_z == []  # флешка не тронута
+    assert config.load(cfg_path).usb_key_sha256 == "прежний"
 
 
 def test_command_line_makes_the_same_key(tmp_path, monkeypatch, capsys):

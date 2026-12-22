@@ -42,6 +42,19 @@ class Journal:
         return [(e.kind, e.payload) for e in self.events]
 
 
+class KeyGuard:
+    """Перехват клавиш в тестах: включается при start, как настоящий хук, и не трогает Windows."""
+
+    active = False
+
+    def start(self):
+        self.active = True
+        return True
+
+    def stop(self):
+        self.active = False
+
+
 def runtime_with(core, journal):
     """Runtime без окон: _sync_ui трогает блокировку, трей, хук и журнал."""
     rt = Runtime.__new__(Runtime)
@@ -55,7 +68,7 @@ def runtime_with(core, journal):
     rt._zone = None
     rt.presence = Presence(open_camera=lambda: None)  # без настоящей камеры в тестах
     rt.tray = Quiet()
-    rt.guard = Quiet()
+    rt.guard = KeyGuard()
     rt._lock_kind = None
     rt._break_view = lambda now: {}
     rt._night_view = lambda now: {}
@@ -65,7 +78,7 @@ def runtime_with(core, journal):
 
 def screen(break_visible=False, lock_visible=False):
     return SimpleNamespace(
-        break_visible=break_visible, lock_visible=lock_visible, report_open=False, warning_visible=False, s=Settings()
+        break_visible=break_visible, lock_visible=lock_visible, report_open=False, warning_visible=False, break_warning_visible=False, s=Settings()
     )
 
 

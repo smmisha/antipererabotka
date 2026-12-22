@@ -35,13 +35,21 @@ def create(
     else:
         return False, t["usb_need_letter"]
     secret = new_usb_secret()
-    try:
-        winapi.write_key(root, secret)
-    except OSError as exc:  # например, флешка защищена от записи или её уже вынули
-        return False, t["usb_write_failed"].format(error=exc)
+    previous = cfg.usb_key_sha256
     cfg.usb_key_sha256 = key_hash(secret)
+    # Сначала файл настроек, потом флешка: сбой файла не оставляет новый ключ на флешке при прежнем отпечатке.
     try:
         config.save(cfg_path, cfg)
     except OSError as exc:
+        cfg.usb_key_sha256 = previous
         return False, t["settings_save_failed"].format(error=exc)
+    try:
+        winapi.write_key(root, secret)
+    except OSError as exc:  # например, флешка защищена от записи или её уже вынули: отпечаток возвращаем, прежняя флешка остаётся рабочей
+        cfg.usb_key_sha256 = previous
+        try:
+            config.save(cfg_path, cfg)
+        except OSError as save_exc:  # и файл не вернулся: отпечаток уже не совпадает с прежней флешкой
+            return False, "\n".join((t["usb_write_failed"].format(error=exc), t["settings_save_failed"].format(error=save_exc)))
+        return False, t["usb_write_failed"].format(error=exc)
     return True, t["usb_done"].format(path=root + winapi.KEY_FILE)

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import config, runtime, winapi
+from app import config, runtime, settings_form, winapi
 from app.config import Config, Settings
 from app.core import Core, key_hash, key_matches
 from app.failsafe import ErrorThrottle
@@ -88,6 +88,18 @@ def test_wrong_value_names_the_field_and_keeps_the_file(app):
     assert (saved, broken) == (False, False)
     assert message == RU["settings_error_number"].format(field=RU["settings_break_interval"], lo=5, hi=240)
     assert app.cfg_path.read_bytes() == before
+
+
+def test_broken_file_shows_the_pending_interval_and_replacing_keeps_it(app):
+    """Файл повреждён: окно показывает последние запрошенные настройки, а «Заменить файл» не сбрасывает интервал на умолчание."""
+    app.core = Core(Settings(break_interval_min=45), DAY)
+    app.core.restore_pending(Settings(break_interval_min=50), datetime(2026, 12, 7, 8, 0))
+    app.cfg_path.write_text("{broken", encoding="utf-8")
+    shown = settings_form.form_values(Settings(break_interval_min=50))["break_interval_min"]
+    assert app._settings_view()["values"]["break_interval_min"] == shown
+    saved, _, broken = app.save_settings({"snooze_min": "5"}, "ru", True)
+    assert (saved, broken) == (True, False)
+    assert config.load(app.cfg_path).settings.break_interval_min == 50
 
 
 def test_broken_file_is_replaced_only_on_request_and_a_copy_is_kept(app):

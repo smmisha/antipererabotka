@@ -34,28 +34,32 @@ class FailCounter:
 
 
 class ErrorThrottle:
-    """Одинаковую ошибку пишем не чаще раза в минуту и считаем повторы."""
+    """Одинаковую ошибку пишем не чаще раза в минуту и считаем повторы. Помним каждую ошибку отдельно:
+    чередующиеся ошибки не должны писаться при каждом переключении."""
+
+    MAX_TEXTS = 32  # сколько разных текстов помним; старые забываем
 
     def __init__(self, every_s: float = ERROR_EVERY_S) -> None:
         self.every_s = every_s
-        self._text: str | None = None
-        self._at = 0.0
-        self._repeats = 0
+        self._seen: dict[str, list] = {}  # текст -> [время последней записи (float), повторов с тех пор (int)]
 
     def should_write(self, text: str, now: float) -> tuple[bool, int]:
-        """(писать ли, сколько повторов пропущено с прошлой записи)."""
-        if text == self._text and now - self._at < self.every_s:
-            self._repeats += 1
+        """(писать ли, сколько повторов пропущено с прошлой записи этого текста)."""
+        entry = self._seen.get(text)
+        if entry is not None and now - entry[0] < self.every_s:
+            entry[1] += 1
             return False, 0
-        repeats, self._repeats = self._repeats, 0
-        self._text, self._at = text, now
+        repeats = int(entry[1]) if entry is not None else 0
+        if entry is None and len(self._seen) >= self.MAX_TEXTS:
+            self._seen.pop(next(iter(self._seen)))
+        self._seen[text] = [now, 0]
         return True, repeats
 
 
 def append_error_log(data: Path, text: str) -> None:
-    """Причина сбоя — в error.log рядом с данными. Если файл не открылся (занят, это папка, диск полон), запись пропускаем: цикл важнее журнала ошибок."""
+    """Причина сбоя — в error.log рядом с данными. Если файл не открылся (занят, это папка, диск полон), запись пропускаем: цикл важнее журнала ошибок. Суррогат в тексте пишется escape-текстом (backslashreplace), запись не пропускается."""
     try:
-        with open(data / "error.log", "a", encoding="utf-8") as log:
+        with open(data / "error.log", "a", encoding="utf-8", errors="backslashreplace") as log:
             log.write(f"{datetime.now():%Y-%m-%d %H:%M:%S}\n{text}\n")
     except OSError:
         pass

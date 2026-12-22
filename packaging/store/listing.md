@@ -1,6 +1,6 @@
 # Листинг в Microsoft Store: Антипереработка
 
-Черновик текстов для Partner Center. Всё в квадратных скобках заполняешь сам. Ничего отсюда автоматически не отправляется. Факты в тексте сверены с кодом версии 1.0.0.0 (ветка claude/settings-i18n-msix). Тексты в блоках ниже можно вставлять как есть.
+Черновик текстов для Partner Center. Всё в квадратных скобках заполняешь сам. Ничего отсюда автоматически не отправляется. Факты в тексте сверены с кодом версии 1.0.3.0 (ветка claude/settings-i18n-msix). Тексты в блоках ниже можно вставлять как есть.
 
 ## 1. Общие поля
 
@@ -14,8 +14,7 @@
 | Рынки | [выбери страны] |
 | Политика конфиденциальности | [ссылка на опубликованную политику: текст в privacy-policy.md] |
 | Поддержка | [ссылка на GitHub Issues или другой публичный контакт] |
-| Авторские права | © [год] socialmediamisha |
-| Логотип для листинга | Квадратный PNG. Размер и обязательность проверь в Partner Center: поиск не дал однозначного ответа. В пакете значки только 50, 44 и 150 пикселей, поэтому крупный вариант сделай отдельно: функция logo(size, fill) в packaging/build_layout.py рисует знак в любом размере |
+| Авторские права | © [год] [правообладатель из Partner Center] |
 
 ## 2. Тексты
 
@@ -24,21 +23,21 @@
 **Название:** Антипереработка
 
 **Краткое описание:**
-Перерыв на воду каждый час и ночная блокировка экрана с 02:00, чтобы встать, попить и лечь спать.
+Перерыв на воду каждые 30 минут и ночная блокировка экрана с 02:00, чтобы встать, попить и лечь спать.
 
 **Описание:**
 
-Антипереработка делает перерывы обязательными. Каждый час активной работы экран закрывается на 5 минут, чтобы ты встал и выпил воды. С 02:00 до 08:00 экран блокируется на всех мониторах, чтобы ты лёг спать.
+Антипереработка делает перерывы обязательными. Каждые 30 минут активной работы экран закрывается на 5 минут, чтобы ты встал и выпил воды. С 02:00 до 08:00 экран блокируется на всех мониторах, чтобы ты лёг спать.
 
 Как это работает:
 
 • При первом запуске программа ждёт, пока ты сохранишь настройки. До этого она ничего не блокирует. Значения по умолчанию можно принять сразу.
 
-• Час отсчитывается, пока ты работаешь. Если 5 минут не двигаешь мышь и не нажимаешь клавиши, отсчёт начинается заново.
+• Отсчёт 30 минут идёт, пока ты работаешь. Если 5 минут не двигаешь мышь и не нажимаешь клавиши, отсчёт начинается заново. Для новых установок по умолчанию каждые 30 минут; у существующих настроек интервал не меняется.
 
 • Перерыв длится 5 минут. Если веб-камера включена и видит тебя у экрана, таймер стоит: перерыв закончится, только когда тебя не будет в кадре 5 минут. Когда таймер дошёл до нуля, становятся доступны кнопки «Вода выпита» и «Отложить на 10 минут». Отложить можно один раз за перерыв.
 
-• Во время перерыва и блокировки не работают клавиша Win, Alt+Tab, Alt+F4, Alt+Esc и Ctrl+Esc.
+• Во время перерыва и блокировки не работают клавиша Win, Alt+Tab, Alt+F4, Alt+Esc, Ctrl+Esc и Ctrl+Shift+Esc.
 
 • Пока микрофон или камеру занимает другая программа (звонок), перерыв не показывается. Он появится после звонка. Голосовой чат Discord перерыв не откладывает. Во время перерыва, пока работает проверка присутствия по веб-камере, звонок определяется только по микрофону: звонок, в котором занята только камера, в этот момент не распознаётся.
 
@@ -54,9 +53,11 @@
 
 Все данные остаются на твоём компьютере. Приложение не подключается к интернету.
 
+Важно о здоровье: приложение рассчитано на взрослых от 18 лет. При хронических заболеваниях и беременности нагрузку и питьё согласуйте с врачом. Значения по умолчанию выбрал разработчик, это не медицинская норма. Расписание выбираете вы.
+
 **Возможности:**
 
-- Перерыв на воду каждые 60 минут активной работы
+- Перерыв на воду каждые 30 минут активной работы
 - Ночная блокировка с 02:00 до 08:00 на всех мониторах
 - Временное снятие ночной блокировки (на 30 минут) только USB-ключом или экстренным кодом
 - Пауза музыки и видео при перерыве и блокировке
@@ -68,28 +69,28 @@
 
 **Поисковые слова:** перерыв, вода, блокировка экрана, таймер, сон, здоровье, режим
 
-**Что нового (версия 1.0.0.0):** Первая версия: перерывы на воду, ночная блокировка, окно настроек, языки ru, uk, en.
+**Что нового (версия 1.0.3.0):** за минуту до перерыва показывается предупреждение «Скоро перерыв». Перерыв по умолчанию каждые 30 минут для новых установок, у установленных интервал не меняется. Исправлены проверки журнала и USB-ключа.
 
 ### Українська (uk-UA)
 
 **Назва:** Антипереробка
 
 **Короткий опис:**
-Перерва на воду щогодини та нічне блокування екрана з 02:00, щоб встати, попити води й лягти спати.
+Перерва на воду кожні 30 хвилин та нічне блокування екрана з 02:00, щоб встати, попити води й лягти спати.
 
 **Опис:**
 
-Антипереробка робить перерви обов'язковими. Щогодини активної роботи екран закривається на 5 хвилин, щоб ти встав і випив води. З 02:00 до 08:00 екран блокується на всіх моніторах, щоб ти ліг спати.
+Антипереробка робить перерви обов'язковими. Кожні 30 хвилин активної роботи екран закривається на 5 хвилин, щоб ти встав і випив води. З 02:00 до 08:00 екран блокується на всіх моніторах, щоб ти ліг спати.
 
 Як це працює:
 
 • Під час першого запуску програма чекає, поки ти збережеш налаштування. До цього вона нічого не блокує. Значення за замовчуванням можна прийняти одразу.
 
-• Година відраховується, поки ти працюєш. Якщо 5 хвилин не рухаєш мишею і не натискаєш клавіші, відлік починається знову.
+• Відлік 30 хвилин триває, поки ти працюєш. Якщо 5 хвилин не рухаєш мишею і не натискаєш клавіші, відлік починається знову. Для нових встановлень перерва за замовчуванням кожні 30 хвилин; у наявних налаштуваннях інтервал не змінюється.
 
 • Перерва триває 5 хвилин. Якщо веб-камера увімкнена і бачить тебе біля екрана, таймер стоїть: перерву можна завершити лише тоді, коли тебе не буде в кадрі 5 хвилин. Коли таймер дійшов до нуля, стають доступними кнопки «Вода випита» і «Відкласти на 10 хв». Відкласти можна один раз за перерву.
 
-• Під час перерви й блокування не працюють Win, Alt+Tab, Alt+F4, Alt+Esc і Ctrl+Esc.
+• Під час перерви й блокування не працюють Win, Alt+Tab, Alt+F4, Alt+Esc, Ctrl+Esc і Ctrl+Shift+Esc.
 
 • Поки мікрофон або камеру займає інша програма (дзвінок), перерва не показується. Вона з'явиться після дзвінка. Голосовий чат Discord перерву не відкладає. Під час перерви, поки працює перевірка присутності за веб-камерою, дзвінок визначається лише за мікрофоном: дзвінок, у якому зайнята лише камера, у цей момент не розпізнається.
 
@@ -105,9 +106,11 @@
 
 Усі дані зберігаються на твоєму комп'ютері. Програма не підключається до інтернету.
 
+Важливо про здоров’я: програма розрахована на дорослих від 18 років. За хронічних захворювань і під час вагітності навантаження та пиття узгодьте з лікарем. Значення за замовчуванням обрав розробник, це не медична норма. Розклад обираєте ви.
+
 **Можливості:**
 
-- Перерва на воду щогодини активної роботи
+- Перерва на воду кожні 30 хвилин активної роботи
 - Нічне блокування з 02:00 до 08:00 на всіх моніторах
 - Тимчасове зняття нічного блокування (на 30 хвилин) лише USB-ключем або екстреним кодом
 - Пауза музики й відео під час перерви та блокування
@@ -119,28 +122,28 @@
 
 **Пошукові слова:** перерва, вода, блокування екрана, таймер, сон, здоров'я, фокус
 
-**Що нового (версія 1.0.0.0):** Перший випуск: перерви на воду, нічне блокування, вікно налаштувань, мови ru, uk, en.
+**Що нового (версія 1.0.3.0):** за хвилину до перерви з’являється попередження «Скоро перерва». Перерва за замовчуванням кожні 30 хвилин для нових встановлень, наявні налаштування не змінюються. Виправлено перевірки журналу та USB-ключа.
 
 ### English (en-US)
 
 **Name:** Antipererabotka
 
 **Short description:**
-Water breaks every hour and a night screen lock from 02:00: stand up, drink water, go to bed.
+Water breaks every 30 minutes and a night screen lock from 02:00: stand up, drink water, go to bed.
 
 **Description:**
 
-Antipererabotka makes breaks mandatory. After every hour of active work the screen locks for a 5-minute break, so you stand up and drink some water. From 02:00 to 08:00 the screen is locked on all monitors, so you go to sleep.
+Antipererabotka makes breaks mandatory. After every 30 minutes of active work the screen locks for a 5-minute break, so you stand up and drink some water. From 02:00 to 08:00 the screen is locked on all monitors, so you go to sleep.
 
 How it works:
 
 • On the first launch the app waits until you save the settings. Until then it does not lock anything. You can accept the default values right away.
 
-• The hour counts only while you work. If you do not move the mouse or press any key for 5 minutes, the count starts over.
+• The 30-minute count runs only while you work. If you do not move the mouse or press any key for 5 minutes, the count starts over. For new installs the default break is every 30 minutes; existing settings stay as they are.
 
 • A break lasts 5 minutes. If the webcam check is on and sees you at the screen, the timer stops, so the break ends only after you have been out of the camera's view for 5 minutes. When the timer reaches zero, the "I drank water" and "Snooze for 10 min" buttons become available. You can snooze once per break.
 
-• During breaks and locks the Windows key, Alt+Tab, Alt+F4, Alt+Esc and Ctrl+Esc do not work.
+• During breaks and locks the Windows key, Alt+Tab, Alt+F4, Alt+Esc, Ctrl+Esc and Ctrl+Shift+Esc do not work.
 
 • While another program is using the microphone or camera (a call), no break is shown. It appears after the call. Voice chat in Discord does not postpone a break. During a break, while the webcam presence check is running, a call is detected only by the microphone: a call that uses only the camera is not recognized at that moment.
 
@@ -156,9 +159,11 @@ The computer can still be switched off or restarted; the app does not block that
 
 All data stays on your computer. The app does not connect to the internet.
 
+Health note: the app is for adults aged 18 and over. With chronic conditions or during pregnancy, agree the amount of fluid and activity with a doctor. The default values were chosen by the developer; they are not a medical norm. The schedule is yours to choose.
+
 **Features:**
 
-- Water break every 60 minutes of active work
+- Water break every 30 minutes of active work
 - Night lock from 02:00 to 08:00 on all monitors
 - Night lock lifted for 30 minutes only with a USB key or an emergency code
 - Music and video paused during breaks and locks
@@ -170,7 +175,7 @@ All data stays on your computer. The app does not connect to the internet.
 
 **Search terms:** water break, screen lock, break reminder, sleep, health, work timer, focus
 
-**What's new (version 1.0.0.0):** First release: water breaks, night lock, settings window, ru, uk and en languages.
+**What's new (version 1.0.3.0):** a warning, “Break soon”, appears a minute before a water break. For new installs the default break is every 30 minutes; existing settings stay as they are. Journal and USB key checks are fixed.
 
 ## 3. Скриншоты (пометки для тебя, в Partner Center не копировать)
 
@@ -190,7 +195,7 @@ All data stays on your computer. The app does not connect to the internet.
 
 ### Русский (ru-RU)
 
-- По умолчанию перерыв каждые 60 минут активной работы. Интервал меняется в настройках («Перерыв каждые, мин активной работы»), от 5 до 240 минут.
+- По умолчанию перерыв каждые 30 минут активной работы. Интервал меняется в настройках («Перерыв каждые, мин активной работы»), от 5 до 240 минут.
 - Ночная блокировка по умолчанию идёт с 02:00 до 08:00. Время отбоя меняется в настройках: «Отбой: экран блокируется в». Время, когда блокировка снимается, задаётся в поле «Утро: блокировка снимается в».
 - По умолчанию изменения расписания и лимитов вступают утром, в 08:00 (время «Утро»). Галочка «Менять расписание и лимиты сразу, а не утром» сама вступает утром; после этого изменения применяются сразу.
 - Первое сохранение настроек применяется сразу: перерывы начинаются после «Сохранить». Если при нём эта галочка не стоит, ночная блокировка не включится до ближайшего утра.
@@ -198,7 +203,7 @@ All data stays on your computer. The app does not connect to the internet.
 
 ### Українська (uk-UA)
 
-- За замовчуванням перерва кожні 60 хвилин активної роботи. Інтервал змінюється в налаштуваннях («Перерва кожні, хв активної роботи»), від 5 до 240 хвилин.
+- За замовчуванням перерва кожні 30 хвилин активної роботи. Інтервал змінюється в налаштуваннях («Перерва кожні, хв активної роботи»), від 5 до 240 хвилин.
 - Нічне блокування за замовчуванням триває з 02:00 до 08:00. Час відбою змінюється в налаштуваннях: «Відбій: екран блокується о». Час, коли блокування знімається, задається в полі «Ранок: блокування знімається о».
 - За замовчуванням зміни розкладу і лімітів набувають чинності вранці, о 08:00 (час «Ранок»). Позначка «Змінювати розклад і ліміти одразу, а не вранці» сама набуває чинності вранці; після цього зміни застосовуються одразу.
 - Перше збереження налаштувань застосовується одразу: перерви починаються після «Зберегти». Якщо при ньому ця позначка не стоїть, нічне блокування не ввімкнеться до найближчого ранку.
@@ -206,7 +211,7 @@ All data stays on your computer. The app does not connect to the internet.
 
 ### English (en-US)
 
-- By default, breaks come every 60 minutes of active work. You can change the interval in the settings ("Break every, min of active work"), from 5 to 240 minutes.
+- By default, breaks come every 30 minutes of active work. You can change the interval in the settings ("Break every, min of active work"), from 5 to 240 minutes.
 - By default, the night lock runs from 02:00 to 08:00. Change the bedtime in the settings ("Bedtime: the screen locks at") and the morning time, when the lock ends, in "Morning: the lock ends at".
 - By default, schedule and limit changes take effect in the morning, at 08:00 (the "Morning" time). The option "Change the schedule and limits right away, not in the morning" takes effect in the morning too; after that, changes apply right away.
 - The first save applies at once: breaks start after you press Save. If this option is off at that first save, the night lock does not start until the nearest morning.

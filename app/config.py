@@ -65,7 +65,7 @@ def _writable(text: str) -> bool:
 class Settings:
     """Настройки из config.json. Единицы указаны в имени поля."""
 
-    break_interval_min: float = 60
+    break_interval_min: float = 30  # новые установки; файлы с сохранённым интервалом его не меняют (см. _check_settings)
     break_min_lock_s: float = 300
     break_presence: bool = True  # во время перерыва таймер стоит, пока человек у экрана (обычная веб-камера)
     snooze_min: float = 10
@@ -117,6 +117,14 @@ def short_settings() -> Settings:
         ai_poll_s=5,
         test_mode=True,
     )
+
+
+LEGACY_BREAK_INTERVAL_MIN = 60  # до 1.0.3.0 интервал был 60 минут: файл или журнал без интервала по-прежнему означают 60 (§5.4)
+
+
+def existing_install_settings() -> Settings:
+    """Настройки установки, которая уже работала, но снимка настроек у неё нет: интервал прежний, остальное по умолчанию."""
+    return Settings(break_interval_min=LEGACY_BREAK_INTERVAL_MIN)
 
 
 DEFAULT_TEXTS = RU
@@ -188,6 +196,9 @@ def _check_settings(section) -> dict:
     for name in TIME_FIELDS:
         if name in values:
             _minutes(values[name])
+    values.setdefault("break_interval_min", LEGACY_BREAK_INTERVAL_MIN)  # в файле или журнале без интервала действовало 60 минут: прежний интервал не меняем сами (§5.4)
+    if "ai_cap_time" not in values:  # в файле нет срока ИИ: он в утро, как и по умолчанию. Общий 08:00 при утре раньше 08:00 давал ошибку
+        values["ai_cap_time"] = values.get("morning_time", Settings.morning_time)
     s = Settings(**values)
     morning = _minutes(s.morning_time)
     report, reminder, night = (((_minutes(t) - morning) % 1440) for t in (s.report_time, s.reminder_time, s.night_time))
@@ -321,6 +332,19 @@ def save(path: Path, cfg: Config) -> None:
     tmp.replace(path)
 
 
+_KEY_HASH_IN_TEXT = re.compile(r'"usb_key_sha256"\s*:\s*"([0-9a-f]{64})"')
+
+
+def _salvage_key_hash(path: Path) -> str:
+    """Отпечаток ключа из испорченного файла: если JSON не читается, строка с отпечатком всё равно может быть цела. Иначе ключ на флешке перестал бы подходить."""
+    try:
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return ""
+    found = _KEY_HASH_IN_TEXT.search(text)
+    return found.group(1) if found else ""
+
+
 def load_for_start(path: Path, language: str = "ru") -> tuple[Config, str | None]:
     """Для запуска. Нет файла: создаём со значениями по умолчанию на языке language (язык Windows).
     Неверный файл не трогаем, работаем на значениях по умолчанию."""
@@ -334,6 +358,7 @@ def load_for_start(path: Path, language: str = "ru") -> tuple[Config, str | None
     except (OSError, ValueError) as exc:
         fallback = Config()
         set_language(fallback, language)
+        fallback.usb_key_sha256 = _salvage_key_hash(path)  # ключ на флешке остаётся рабочим, а «Заменить файл» не стирает отпечаток
         # Журнал и окна получают только причину, без пути: в str(OSError) путь есть, а у ValueError его нет.
         reason = (exc.strerror or type(exc).__name__) if isinstance(exc, OSError) else str(exc)
         return fallback, reason

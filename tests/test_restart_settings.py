@@ -7,6 +7,7 @@ from datetime import datetime
 import pytest
 
 from app import config
+from app.__main__ import restore_journal_settings
 from app.config import Config, Settings
 from app.core import Core, Event
 from app.runtime import Runtime
@@ -36,6 +37,47 @@ def restart(tmp_path, file_settings, journal=(), usb=""):
     rt.cfg = config.load(path)
     rt.settings = rt.cfg.settings
     return rt
+
+
+def start_after_deleted_file(tmp_path, journal):
+    """config.json удалён, журнал цел: та же последовательность, что в main() и при запуске (сначала восстановление файла)."""
+    storage = Storage(tmp_path / "journal.sqlite3")
+    storage.log(list(journal))
+    path = tmp_path / config.CONFIG_NAME
+    cfg = Config()
+    config.save(path, cfg)  # загрузка без файла создаёт его с умолчаниями
+    restore_journal_settings(path, cfg, storage)
+    rt = Runtime.__new__(Runtime)
+    rt.data, rt.cfg_path, rt.test, rt.storage, rt._config_error = tmp_path, path, False, storage, None
+    rt.cfg = config.load(path)
+    rt.settings = rt.cfg.settings
+    return rt._core_for_start(NIGHT, setup_open=False), path
+
+
+def test_deleted_file_with_only_a_pending_change_keeps_sixty_until_the_morning(tmp_path):
+    """Старая установка: журнал знает только отложенное изменение. Умолчание 30 не должно стать действующим, отложенное — сброситься."""
+    core, path = start_after_deleted_file(tmp_path, [pending_event(DAY0, Settings(break_interval_min=45), MORNING)])
+    assert core.s.break_interval_min == 60
+    assert core.pending_settings.break_interval_min == 45
+    assert config.load(path).settings.break_interval_min == 45
+
+
+def test_deleted_file_keeps_the_applied_interval_and_the_pending_change(tmp_path):
+    """Файл пересоздан: действует применённый интервал, а отложенное изменение не заменяется значением из файла."""
+    core, path = start_after_deleted_file(
+        tmp_path,
+        [settings_event(DAY0, Settings(break_interval_min=45)), pending_event(DAY0, Settings(break_interval_min=50), MORNING)],
+    )
+    assert core.s.break_interval_min == 45
+    assert core.pending_settings.break_interval_min == 50
+    assert config.load(path).settings.break_interval_min == 50
+
+
+def test_deleted_file_with_an_empty_journal_gets_the_defaults(tmp_path):
+    """Новая установка: журнал пуст, файл с умолчаниями — правильное поведение, в журнал ничего не восстанавливаем."""
+    core, path = start_after_deleted_file(tmp_path, [])
+    assert core.s == Settings()
+    assert config.load(path).settings == Settings()
 
 
 def test_change_saved_before_the_restart_waits_for_the_morning(tmp_path):
@@ -164,15 +206,15 @@ def test_a_change_saved_after_a_clock_rollback_keeps_its_deadline(tmp_path):
     assert core.pending_settings.flash_unlocks_per_night == 1
 
 
-def test_broken_start_with_an_empty_journal_records_the_defaults_in_force(tmp_path):
-    """Файл битый, журнал пуст: работают умолчания, и журнал записывает их как действующие. Без записи перезапуск после правки файла
+def test_broken_start_with_an_empty_journal_records_sixty_minutes_in_force(tmp_path):
+    """Файл битый, журнал пуст: действуют прежние 60 минут (умолчание новой установки 30 сюда не относится), и журнал записывает их как действующие. Без записи перезапуск после правки файла
     при выключенной программе применил бы его сразу, минуя правило утра."""
     rt = Runtime.__new__(Runtime)
     rt.data, rt.cfg_path, rt.test = tmp_path, tmp_path / config.CONFIG_NAME, False
     rt.storage = Storage(tmp_path / "journal.sqlite3")
     rt.cfg, rt.settings, rt._config_error = Config(), Settings(), "config.json: не читается"
     core = rt._core_for_start(NIGHT, setup_open=False)
-    assert [(e.kind, e.payload["settings"]["flash_unlocks_per_night"]) for e in core.take_events()] == [("settings_changed", 7)]
+    assert [(e.kind, e.payload["settings"]["break_interval_min"], e.payload["settings"]["flash_unlocks_per_night"]) for e in core.take_events()] == [("settings_changed", 60, 7)]
 
 
 def test_broken_config_file_does_not_replace_the_working_settings_in_the_morning(tmp_path):

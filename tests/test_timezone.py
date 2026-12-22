@@ -385,8 +385,10 @@ def test_journal_reports_the_zone_in_effect(tmp_path):
     db.log([Event("settings_loaded", datetime(2026, 12, 7, 2, 0), {"time_zone": EST})])
     assert (db.last_zone(), db.zone_change_id()) == (EST, 2)
     assert [kind for _, kind, _ in db.events_since(("settings_loaded",), datetime(2000, 1, 1), 2)] == ["settings_loaded"]
-    db.log([Event("settings_loaded", datetime(2026, 12, 7, 3, 0), {"unlock_min": 1})])  # старая запись без пояса
-    assert db.last_zone() is None
+    db.log([Event("settings_loaded", datetime(2026, 12, 7, 3, 0), {"unlock_min": 1})])  # старая запись без пояса: пояс берётся из предыдущей записи с поясом
+    assert db.last_zone() == EST
+    db.log([Event("settings_loaded", datetime(2026, 12, 7, 4, 0), {"time_zone": ""})])  # пустой пояс тоже не считается
+    assert db.last_zone() == EST
     db.close()
 
 

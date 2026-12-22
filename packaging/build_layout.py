@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import fnmatch
 import io
 import os
 import shutil
@@ -27,6 +28,7 @@ OUT = ROOT / "build" / "msix"
 LAYOUT = OUT / "layout"
 
 BUILD_ONLY = {"pytest"}  # из requirements.txt в пакет не кладём
+PERSONAL = ("config.json", "config.json.*", "*.key", "*.sqlite3*", "error.log")  # личные настройки, ключи и журнал: в пакет не попадают
 PYTHON_FILES = ("python.exe", "pythonw.exe", "python3.dll", "vcruntime140.dll", "vcruntime140_1.dll", "LICENSE.txt")
 LIB_SKIP = {"site-packages", "test", "idlelib", "turtledemo", "ensurepip"}
 # Запускающие файлы: тот же механизм, что у exe от pip. Заглушка distlib + строка с интерпретатором + zip с __main__.py.
@@ -244,6 +246,16 @@ def copy_runtime(target: Path) -> list[metadata.Distribution]:
     return packages
 
 
+def check_personal(app: Path) -> None:
+    """В папке app пакета не должно быть личных файлов: настройки и журнал пишутся на машине пользователя. Названия только относительные, содержимое не читаем."""
+    found = []
+    for path in app.rglob("*"):
+        if path.is_file() and any(fnmatch.fnmatch(path.name, pattern) for pattern in PERSONAL):
+            found.append(path.relative_to(app.parent).as_posix())
+    if found:
+        raise SystemExit(f"В пакете найдены личные файлы, сборка остановлена: {', '.join(sorted(found))}")
+
+
 def compile_bytecode(target: Path) -> None:
     """Папка установленного пакета только для чтения: байт-код готовим заранее, чтобы запуск был быстрее."""
     subprocess.run(
@@ -255,6 +267,7 @@ def compile_bytecode(target: Path) -> None:
 
 def build(target: Path, version: str, publisher: str, identity_name: str, publisher_display: str) -> None:
     packages = copy_runtime(target)
+    check_personal(target / "app")
     for name, stub, python in LAUNCHERS:
         write_launcher(target / name, stub, python)
     (target / "Assets").mkdir()

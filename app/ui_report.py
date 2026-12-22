@@ -161,8 +161,11 @@ class WarningWindow:
         self.on_close = on_close
         self.win: tk.Toplevel | None = None
         self._countdown: tk.Label | None = None
+        self._title: str | None = None
 
     def show(self, view: dict) -> None:
+        if self.win is not None and self._title != view["title"]:  # другое предупреждение: окно строим заново
+            self.hide()
         if self.win is None:
             self._build(view)
         self._countdown.config(text=view["countdown"])
@@ -174,6 +177,7 @@ class WarningWindow:
             self._countdown = None
 
     def _build(self, view: dict) -> None:
+        self._title = view["title"]
         win = tk.Toplevel(self.root)
         win.title(view["title"])
         win.configure(bg=BG)

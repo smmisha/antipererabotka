@@ -17,7 +17,7 @@ def test_every_field_and_error_has_a_text():
 
 def test_defaults_shown_in_the_window():
     assert form_values(Settings()) == {
-        "break_interval_min": "60",
+        "break_interval_min": "30",
         "break_length_min": "5",
         "snooze_min": "10",
         "break_presence": True,

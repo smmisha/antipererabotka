@@ -61,11 +61,13 @@ def test_failsafe_stops_the_camera_as_well_as_the_lock(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime.winapi, "keep_awake", lambda on: None)  # реальный вызов трогал бы состояние питания тестового процесса
     rt = make_runtime(tmp_path)
     rt.lock, rt.report, rt.tray, rt.storage, rt.presence = Recorder(), Recorder(), Recorder(), Recorder(), Recorder()
+    rt.warn = Recorder()
     rt.guard = SimpleNamespace(active=False)
     rt.cfg = SimpleNamespace(texts={"tray_failsafe": "сбой"})
     rt._trip_failsafe()
     assert "stop" in rt.presence.calls
     assert "hide" in rt.lock.calls
+    assert "hide" in rt.warn.calls  # окно «Скоро блокировка» тоже снято
 
 
 class Screen:
@@ -75,6 +77,7 @@ class Screen:
         self.lock_visible = kind == "night"
         self.break_visible = kind == "break"
         self.warning_visible = False
+        self.break_warning_visible = False
         self.report_open = report_open
         self.s = SimpleNamespace(break_presence=False)  # _sync_presence на перерыве читает этот флаг
 

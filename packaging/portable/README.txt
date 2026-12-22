@@ -43,7 +43,7 @@ Ctrl+Alt+Del, Диспетчер задач, вкладка «Подробнос
 обрабатываются в памяти и не сохраняются. Камеру можно выключить в настройках. Если камеры нет
 или доступ к ней закрыт, перерыв идёт по времени, как обычно. Нажатия клавиш не записываются:
 во время блокировки приложение видит их только затем, чтобы заблокировать Win, Alt+Tab, Alt+F4,
-Alt+Esc и Ctrl+Esc.
+Alt+Esc, Ctrl+Esc и Ctrl+Shift+Esc.
 
 ЕСЛИ НЕ ЗАПУСКАЕТСЯ
  - Install.exe сам проверяет, что приложение запускается, и пишет причину, если нет.
@@ -101,7 +101,7 @@ Ctrl+Alt+Del, Диспетчер завдань, вкладка «Подроби
 обробляються в пам'яті й не зберігаються. Камеру можна вимкнути в налаштуваннях. Якщо камери
 немає або доступ до неї закрито, перерва йде за часом, як зазвичай. Натискання клавіш не
 записуються: під час блокування застосунок бачить їх лише для того, щоб заблокувати Win,
-Alt+Tab, Alt+F4, Alt+Esc і Ctrl+Esc.
+Alt+Tab, Alt+F4, Alt+Esc, Ctrl+Esc і Ctrl+Shift+Esc.
 
 ЯКЩО НЕ ЗАПУСКАЄТЬСЯ
  - Install.exe сам перевіряє, що застосунок запускається, і пише причину, якщо ні.
@@ -159,8 +159,8 @@ Everything stays on your computer: the app does not connect to the internet and 
 The webcam is used only during a break, to see that you are at the screen: frames are processed
 in memory and never saved. You can turn the camera off in Settings. If there is no camera or
 access to it is blocked, the break runs on the timer, as usual. Key presses are not recorded:
-while the screen is locked the app sees them only to block Win, Alt+Tab, Alt+F4, Alt+Esc and
-Ctrl+Esc.
+while the screen is locked the app sees them only to block Win, Alt+Tab, Alt+F4, Alt+Esc, Ctrl+Esc and
+Ctrl+Shift+Esc.
 
 IF IT DOES NOT START
  - Install.exe checks that the app starts and prints the reason if it does not.

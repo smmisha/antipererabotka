@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import math
 import secrets
 import string
 from collections.abc import Callable
@@ -108,6 +109,21 @@ def bypass_event(now: datetime, prev_state: str | None, ended_since_prev: bool, 
     return Event("bypass", now, {"reason": "restart", "was": prev_state})
 
 
+def same_boot(saved_ticks: int, saved_boot: int, ticks: int, boot: int) -> bool:
+    """Тот же запуск Windows, а не перезагрузка: маркер загрузки тот же и счётчик тиков не начался заново. Иначе перезагрузка."""
+    return boot == saved_boot and ticks >= saved_ticks
+
+
+def clock_events(now: datetime, shift_s: float, locked: bool) -> list[Event]:
+    """Перевод часов: время и тики разошлись больше CLOCK_TOLERANCE_S. Событие пишется всегда. Если ночная блокировка действовала, это ещё и обход (PROMPT.md, «Перевод часов»)."""
+    if abs(shift_s) <= CLOCK_TOLERANCE_S:
+        return []
+    events = [Event("clock_change", now, {"delta_s": round(shift_s)})]
+    if locked:
+        events.append(Event("bypass", now, {"reason": "clock"}))
+    return events
+
+
 def flash_window(wall: float, period_s: float) -> int:
     """Номер окна времени. Код меняется на границе окна."""
     return int(wall // period_s)
@@ -123,10 +139,14 @@ def flash_code(secret: str, window: int, length: int) -> str:
     return "".join(chars)
 
 
+MAX_ACTIVE_S = 24 * 3600  # активного времени дольше суток в heartbeat быть не может: такое значение (1e308 и т. п.) испорчено
+
+
 def restored_active(active_s: float, beat_at: datetime, now: datetime, idle_reset_min: float) -> float:
-    """Счётчик активного времени переносим через перезапуск, только если heartbeat свежий (моложе idle_reset_min)."""
-    if now - beat_at < timedelta(minutes=idle_reset_min):
-        return max(0.0, active_s)
+    """Счётчик активного времени переносим через перезапуск, только если heartbeat свежий (моложе idle_reset_min).
+    Значение, которое не может быть правдой (не конечное, отрицательное, больше суток), не переносим: иначе перерыв показался бы сразу."""
+    if now - beat_at < timedelta(minutes=idle_reset_min) and math.isfinite(active_s) and 0 <= active_s <= MAX_ACTIVE_S:
+        return float(active_s)
     return 0.0
 
 
@@ -164,6 +184,8 @@ class Core:
         self._unlock_method = ""
         self._warned = False
         self._warning_on = False
+        self._break_warned = False  # предупреждение перед перерывом уже показано в этом перерыве
+        self._break_warning_on = False
         self.sleep_due = False
         self._lock_shown = False
         self._slept = False
@@ -197,6 +219,10 @@ class Core:
         night = self.night(now)
         return night.report <= now < night.morning
 
+    def night_locked(self, at: datetime) -> bool:
+        """Ночная блокировка действует в этот момент: ночь и её не отложило утреннее сохранение настроек."""
+        return self.in_night(at) and not self._night_skipped(at)
+
     @property
     def lock_visible(self) -> bool:
         return self._lock_shown
@@ -208,6 +234,10 @@ class Core:
     @property
     def warning_visible(self) -> bool:
         return self._warning_on
+
+    @property
+    def break_warning_visible(self) -> bool:
+        return self._break_warning_on
 
     @property
     def flash_spent(self) -> bool:
@@ -300,6 +330,7 @@ class Core:
             self.active_s += dt
             self._unflushed_s += dt
         self._schedule_break(now, in_night, in_call, ev)
+        self._warn_before_break(now, in_night, in_call, ev)
         return ev
 
     def _schedule_break(self, now: datetime, in_night: bool, in_call: bool, ev: list[Event]) -> None:
@@ -325,6 +356,21 @@ class Core:
             return False
         return self.snooze_until is None or now >= self.snooze_until
 
+    def _warn_before_break(self, now: datetime, in_night: bool, in_call: bool, ev: list[Event]) -> None:
+        """За warn_before_lock_s до перерыва: предупреждение один раз за перерыв. Перерыв оно не откладывает, окно можно закрыть."""
+        left = self.s.break_interval_min * 60 - self.active_s
+        due_soon = (
+            self.break_since is None and not in_night and not in_call and self.snooze_until is None
+            and 0 < left <= self.s.warn_before_lock_s
+        )
+        if not due_soon:
+            self._break_warning_on = False
+            return
+        if not self._break_warned:
+            self._break_warned = True
+            self._break_warning_on = True
+            ev.append(Event("break_warning", now))
+
     def _check_time(self, now: datetime, ticks_ms: int, wall: float, was_locked: bool, ev: list[Event]) -> tuple[float, bool]:
         if self._last is None:
             self._last = (ticks_ms, wall, now)
@@ -335,10 +381,9 @@ class Core:
         d_wall = wall - last_wall
         self._follow_local_shift((now - last_now).total_seconds() - d_wall)
         dt = min(max(d_ticks, 0.0), MAX_STEP_S)
-        if abs(d_wall - d_ticks) > CLOCK_TOLERANCE_S:
-            ev.append(Event("clock_change", now, {"delta_s": round(d_wall - d_ticks)}))
-            if was_locked:
-                ev.append(Event("bypass", now, {"reason": "clock"}))
+        clock = clock_events(now, d_wall - d_ticks, was_locked)
+        if clock:
+            ev.extend(clock)
             return dt, False
         return dt, d_wall > RESUME_GAP_S
 
@@ -500,6 +545,7 @@ class Core:
 
     def _end_break(self) -> None:
         self.active_s = 0.0
+        self._break_warned = False  # следующий перерыв снова предупредит заранее
         self.snoozed = False
         self.snooze_until = None
         self.break_since = None
@@ -628,6 +674,7 @@ class Core:
 
     def dismiss_warning(self) -> None:
         self._warning_on = False
+        self._break_warning_on = False  # на экране одно окно предупреждения: закрыли его — оба предупреждения сняты
 
     def test_escape(self, now: datetime) -> list[Event]:
         """Ctrl+Shift+F12 в тестовом режиме: снимает текущую блокировку."""
