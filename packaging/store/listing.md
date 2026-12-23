@@ -7,7 +7,7 @@
 | Поле | Значение |
 |---|---|
 | Категория | Здоровье и фитнес (Health & fitness). Запасной вариант: Продуктивность (Productivity). Точное название проверь в Partner Center |
-| Название по языкам | Зарезервируй «Антипереработка». Проверь в форме, допускает ли Partner Center разные названия по языкам. Если нет, во всех языках оставь «Антипереработка» |
+| Название по языкам | По-русски «Антипереработка», по-украински «Антипереробка», по-английски «Anti-Overwork» (решение владельца 23.12.2026). Каждое название сначала зарезервируй в Partner Center, «Управление именами приложения». Если имя занято или форма не допускает разные названия по языкам, оставь «Антипереработка» |
 | Возрастной рейтинг | Ожидаемо 3+. Точный рейтинг даёт анкета IARC в Partner Center |
 | Ответы в анкете | Камера: да, включена по умолчанию, работает только на экране перерыва, кадры не сохраняются и не передаются. Данные: хранятся только на компьютере, никуда не передаются. Имена программ из списка исключений попадают в локальный журнал. Покупок, рекламы, учётной записи и сети нет |
 | Цена | [бесплатно или платно: решаешь сам] |
@@ -140,14 +140,14 @@
 
 ### English (en-US)
 
-**Name:** Antipererabotka
+**Name:** Anti-Overwork
 
 **Short description:**
 Water breaks every 30 minutes and a night screen lock from 02:00: stand up, drink water, go to bed.
 
 **Description:**
 
-Antipererabotka makes breaks mandatory. After every 30 minutes of active work the screen locks for a 5-minute break, so you stand up and drink some water. From 02:00 to 08:00 the screen is locked on all monitors, so you go to sleep.
+Anti-Overwork makes breaks mandatory. After every 30 minutes of active work the screen locks for a 5-minute break, so you stand up and drink some water. From 02:00 to 08:00 the screen is locked on all monitors, so you go to sleep.
 
 How it works:
 
@@ -215,6 +215,12 @@ The app is for adults aged 18 and over. With chronic conditions or during pregna
 Если будешь снимать сам: в тестовом профиле `antipererabotka --test` перерыв приходит через 2 минуты активной работы, отчёт на 3-й минуте, блокировка с 4-й по 6-ю. Ctrl+Shift+F12 снимает текущую блокировку на 30 секунд.
 
 Перед съёмкой закрой личные вкладки и уведомления: на скриншотах не должно быть имён, почты и переписки.
+
+### Ролики (в Partner Center: «Trailers»)
+
+Лежат в `dist\store-video`, в Git не входят: `trailer-ru.mp4`, `trailer-uk.mp4`, `trailer-en.mp4`, к каждому обложка `trailer-<язык>-thumbnail.png`. Заголовок ролика: название приложения на этом языке. Длина 36,6 секунды, 1920×1080, H.264, звук AAC. Экраны настоящие, данные выдуманные, музыка создана скриптом `make_trailer.py` из той же папки, голоса нет.
+
+По требованиям Microsoft: MP4 или MOV, 1920×1080, до 2 ГБ, рекомендуется до 60 секунд, обложка PNG 1920×1080, возрастной рейтинг в ролике не показывать. Битрейт роликов около 7 Мбит/с, в требованиях для MP4 указано 50 Мбит/с; примет ли их форма, не проверено. Чтобы ролик был вверху страницы, добавь картинку 16:9 «Super hero art»: `super-hero-16x9.png`, на ней нет текста, как требует Microsoft.
 
 ## 4. Расписание и ожидание
 

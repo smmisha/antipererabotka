@@ -59,7 +59,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_msix.ps1 -
 ## 4. Заметки для сертификации (English, вставить в поле Partner Center)
 
 ```text
-Antipererabotka is a Windows desktop application (Win32, packaged with the Desktop Bridge). It reminds the user to take a water break after every 30 minutes of active work and locks the screen during the night.
+Anti-Overwork is a Windows desktop application (Win32, packaged with the Desktop Bridge). It reminds the user to take a water break after every 30 minutes of active work and locks the screen during the night.
 
 Read this first: on the first launch the app opens its settings window and does nothing (no breaks, no lock, no sleep) until the user presses Save. The default values can be saved as they are. After Save, breaks start at once. The night part depends on the "apply right away" option in Settings. If it is on and the local time is between 01:45 and 08:00 when the settings are saved, the bedtime report and the night lock appear immediately, and the computer goes to sleep 10 minutes later. If it is off (the default), the night up to the next 08:00 is not locked at all (no report, no lock, no sleep), and the first lock comes on the first night after that. For example, a save at 15:00 means no lock on the coming night; the first lock comes the night after. The normal profile uses a bedtime of 02:00 to 08:00 on the device's local clock. The test profile below shows the lock within minutes.
 
@@ -86,7 +86,7 @@ Restricted capabilities:
 - runFullTrust: the app is a Python (tkinter) desktop application with an embedded runtime. Full trust is needed for its windows, the tray icon, the low-level keyboard hook, and the system sleep, hibernate or shutdown call used after the night lock.
 - webcam (device capability): an optional face-presence check, used only on the break screen. Frames are processed in memory and are never stored or sent.
 
-In the English interface the app is called "Anti-Overwork".
+The app is called "Антипереработка" in Russian, "Антипереробка" in Ukrainian and "Anti-Overwork" in English.
 
 Privacy: no network access, no accounts, no in-app purchases, no advertising, no analytics. Data stays on the device: settings, an event journal and an error log. The app does not record audio or video. It reads the Windows microphone and webcam access log and the list of programs that are recording or playing sound, to detect calls and listed programs in use. File names of listed programs are written to the local journal.
 

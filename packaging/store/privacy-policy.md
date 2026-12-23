@@ -82,7 +82,7 @@
 
 ---
 
-# Privacy Policy for Antipererabotka
+# Privacy Policy for Anti-Overwork
 
 Draft for publication. Before publishing, check each statement on your own computer and fill in the brackets.
 
@@ -90,7 +90,7 @@ App version: 1.0.3.0. Date: [publication date]. Developer: [publisher name from 
 
 ## In short
 
-Antipererabotka works only on your computer. It does not connect to the internet, does not send data to the developer or third parties, and does not require an account.
+Anti-Overwork works only on your computer. It does not connect to the internet, does not send data to the developer or third parties, and does not require an account.
 
 ## What data is stored and where
 
