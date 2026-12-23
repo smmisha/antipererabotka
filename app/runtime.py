@@ -784,7 +784,7 @@ class Runtime:
         ok = winapi.suspend()
         method = "suspend"
         if not ok:
-            winapi.monitor_off()
+            winapi.monitor_off(self.root.winfo_id())
             method = "monitor_off"
         self.storage.log([Event("sleep", now, {"method": method, "ok": ok})])
 

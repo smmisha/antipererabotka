@@ -34,7 +34,6 @@ TIME_ZONE_ID_INVALID = 0xFFFFFFFF
 UI_LANGUAGES = {0x19: "ru", 0x22: "uk"}  # основной язык интерфейса Windows; для остальных английский
 WM_SYSCOMMAND = 0x0112
 SC_MONITORPOWER = 0xF170
-HWND_BROADCAST = 0xFFFF
 LLKHF_ALTDOWN = 0x20
 VK_TAB = 0x09
 VK_ESCAPE = 0x1B
@@ -69,9 +68,13 @@ user32.CallNextHookEx.restype = ctypes.c_ssize_t
 user32.CallNextHookEx.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
 user32.UnhookWindowsHookEx.argtypes = [wintypes.HANDLE]
 user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.DefWindowProcW.restype = ctypes.c_ssize_t
+user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 user32.SetForegroundWindow.argtypes = [wintypes.HWND]
-powrprof.SetSuspendState.argtypes = [wintypes.BOOL, wintypes.BOOL, wintypes.BOOL]
+powrprof.IsPwrSuspendAllowed.restype = wintypes.BOOLEAN  # один байт: без restype в ответ попал бы мусор из старших
+powrprof.IsPwrSuspendAllowed.argtypes = []
+powrprof.SetSuspendState.restype = wintypes.BOOLEAN
+powrprof.SetSuspendState.argtypes = [wintypes.BOOLEAN, wintypes.BOOLEAN, wintypes.BOOLEAN]
 
 
 class _LASTINPUTINFO(ctypes.Structure):
@@ -359,12 +362,16 @@ def write_key(root: str, secret: str) -> Path:
 
 
 def suspend() -> bool:
-    """Сон. False — система не перешла в сон (например, Modern Standby без S3)."""
+    """Обычный сон (S1, S2 или S3). False — сна не было. Если такого сна у компьютера нет (Modern Standby), не вызываем ничего:
+    SetSuspendState вместо сна включила бы гибернацию, после которой видеокарта может не запуститься."""
+    if not powrprof.IsPwrSuspendAllowed():
+        return False
     return bool(powrprof.SetSuspendState(0, 0, 0))
 
 
-def monitor_off() -> None:
-    user32.SendMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, 2)
+def monitor_off(hwnd: int) -> None:
+    """Гасит экран. hwnd — своё окно из этого же потока: рассылка всем окнам ждала бы ответа каждого, и одно зависшее остановило бы блокировку."""
+    user32.DefWindowProcW(hwnd, WM_SYSCOMMAND, SC_MONITORPOWER, 2)
 
 
 def in_use(start: int | None, stop: int | None) -> bool:

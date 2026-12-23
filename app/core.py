@@ -26,7 +26,7 @@ FINAL_WARNING_S = 60.0  # за столько секунд до блокиров
 LOCK_STATES = ("break", "night")
 OFFSET_STEP_S = 900.0  # смещения местного времени от UTC кратны 15 минутам
 # Сроки в местном времени: при сдвиге местного времени их переносим, чтобы длились столько же настоящих минут.
-LOCAL_TIMERS = ("break_since", "snooze_until", "_postponed_since", "lock_since", "unlock_from", "unlock_until", "wait_until")
+LOCAL_TIMERS = ("break_since", "snooze_until", "_postponed_since", "lock_since", "_slept_at", "unlock_from", "unlock_until", "wait_until")
 
 
 @dataclass(frozen=True)
@@ -188,7 +188,7 @@ class Core:
         self._break_warning_on = False
         self.sleep_due = False
         self._lock_shown = False
-        self._slept = False
+        self._slept_at: datetime | None = None  # когда в эту блокировку просили сон
         self._night_key: datetime | None = None
         self._counted_night: datetime | None = None  # ночь, за которую попытки уже посчитаны: возврат в неё после перевода часов их не обнуляет (смена пояса — исключение, см. zone_changed)
         self._night_started = False
@@ -305,7 +305,7 @@ class Core:
         if self.break_since is not None and present:
             self._break_present_s += dt  # перерыв стоит, пока человек у экрана
         if locked_night:
-            self._night_tick(now, resumed, wall, ev)
+            self._night_tick(now, idle_s, resumed, wall, ev)
         elif self._night_key is not None:
             self._end_night(now, ev)
         if self._lock_shown:
@@ -400,12 +400,12 @@ class Core:
         if self._quiet is not None:
             self._quiet.shift(delta)
 
-    def _night_tick(self, now: datetime, resumed: bool, wall: float, ev: list[Event]) -> None:
+    def _night_tick(self, now: datetime, idle_s: float, resumed: bool, wall: float, ev: list[Event]) -> None:
         night = self.night(now)
         if night.report != self._night_key:
             self._night_key = night.report
             self._night_started = False
-            self._slept = False
+            self._slept_at = None
             if night.report != self._counted_night:  # та же ночь после перевода часов: попытки и ожидание сохраняем (после смены пояса _counted_night сброшен, см. zone_changed)
                 self._counted_night = night.report
                 self.flash_used = 0
@@ -437,7 +437,7 @@ class Core:
             self._lock_shown = True
             self.report_open = False
             self.lock_since = now
-            self._slept = False
+            self._slept_at = None
             self._rotate_emergency(wall, fresh=True)
             if not self._night_started:
                 self._night_started = True
@@ -446,14 +446,18 @@ class Core:
         elif not visible and self._lock_shown:
             self._lock_shown = False
             self.lock_since = None
-        elif visible and resumed:
+        elif visible and (resumed or self._input_after_sleep(now, idle_s)):  # экран снова включили: до сна опять sleep_after_min
             self.lock_since = now
-            self._slept = False
+            self._slept_at = None
         self._ai_check(now, night, ev)
-        if visible and not self._slept and not self.s.test_mode and self.lock_since is not None and not self._ai_mode:
+        if visible and self._slept_at is None and not self.s.test_mode and self.lock_since is not None and not self._ai_mode:
             if now - self.lock_since >= timedelta(minutes=self.s.sleep_after_min):
-                self._slept = True
+                self._slept_at = now
                 self.sleep_due = True
+
+    def _input_after_sleep(self, now: datetime, idle_s: float) -> bool:
+        """После запроса сна был ввод. Погашенный экран включает любое движение мыши, а паузы в опросе (resumed) при этом может не быть."""
+        return self._slept_at is not None and now - timedelta(seconds=idle_s) > self._slept_at
 
     def _unlocked(self, now: datetime) -> bool:
         return self.unlock_from is not None and self.unlock_from <= now < self.unlock_until
@@ -540,7 +544,7 @@ class Core:
         self._quiet = None
         ev.append(Event("ai_mode_end", at, {"reason": reason}))
         if reason in ("quiet", "cap") and not self.s.test_mode:
-            self._slept = True
+            self._slept_at = at
             self.sleep_due = True
 
     def _end_break(self) -> None:
