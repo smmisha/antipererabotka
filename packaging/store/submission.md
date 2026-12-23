@@ -40,7 +40,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_msix.ps1 -
 - Одновременный запуск двух версий: в коде обе используют мьютекс `Local\antipererabotka-main`, второй экземпляр должен не запуститься. Справка Microsoft мьютексы не описывает. На машине не проверено.
 - WACK: три прогона в VM в ночь с 12 на 13 декабря 2026 (все на сборке до удаления Cli, коммит `2a6bcb3`) дали `OVERALL_RESULT=FAIL`, 24 из 24 тестов FAIL. Трассировка двух последних прогонов показывает, что VM непригодна для WACK (нет Windows SDK). Прогон на текущей сборке не выполнен.
 - Результат сертификации пакета 1.0.2.0 неизвестен: заявка отправлена 13.12.2026, статус «в процессе сертификации». Статус в Partner Center не проверен: записи расходятся («в процессе сертификации» в строке 21 и «Validated» здесь), проверить вручную. Заметки для сертификации (раздел 4) вставлены в Partner Center без строки «Contact for questions»: адрес для контакта не подтверждён. 13.12.2026 отчёт отклонил `unvirtualizedResources`, в 1.0.2.0 этого права нет.
-- Скриншоты: нужны твои, см. `listing.md`.
+- Скриншоты в `screenshots` пересняты 23.12.2026 (5 экранов на трёх языках), что на них, написано в `listing.md`.
+- Пакет для следующей заявки: `dist\antipererabotka_1.0.3.0_x64_2026-12-23_6b48aee.msix`, что проверено, записано в `RELEASE_CHECKLIST.md`.
 
 ## 3. Открытые решения
 
@@ -49,7 +50,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_msix.ps1 -
 1. **Автозапуск.** В манифесте `desktop:StartupTask` с `Enabled="true"`: приложение стартует при входе в Windows и включено по умолчанию. Правило Store на этот счёт поиском не подтверждено. Если выключить по умолчанию, после перезагрузки перерывы не работают, пока пользователь не включит автозапуск вручную.
 2. **unvirtualizedResources.** Решено убрать: 13.12.2026 Store отклонил это право. Без него новые файлы Store-версии пишутся в закрытую папку пакета, а существующие файлы `%LOCALAPPDATA%\antipererabotka` она меняет на месте. Для нового пользователя Store-версии это отдельные данные. Там, где уже стоит обычная версия, данные частично общие (раздел 2).
 3. **Выхода из приложения нет.** В трее нет пункта «Выход». Ночью блокировку можно снять только на 30 минут ключом или кодом. Сертификатор может спросить, как выйти. Вариант: добавить выход вне ночи.
-4. **Сон через 10 минут после ночной блокировки.** Заметное поведение, в листинге оно описано прямо. Сохранять ли его, решай ты.
+4. **Сон через 10 минут после ночной блокировки.** Заметное поведение, в листинге оно описано прямо. Сохранять ли его, решай ты. С 23.12.2026 вместо сна можно выбрать гибернацию, выключение или «Не выключать». Вживую эти три действия не проверены.
 5. **Веб-камера включена по умолчанию** (`break_presence = True`). Если сделать выключенной, упростятся анкета и политика, но функция по умолчанию будет менее заметной.
 6. **Журнал растёт без очистки.** Автоудаления нет. Лимит — доработка кода, в этой задаче не делалась.
 7. **Минимальная версия.** Windows 10 версии 22H2 (MinVersion 10.0.19045.0). На более старых сборках пакет не установится. Проверено только на Windows 11 (сборка 10.0.26300). Windows 10 22H2 на тестовой машине не проверяли: перед отправкой поставить пакет и запустить на этой версии.
@@ -73,15 +74,21 @@ Break screen: a full-screen window on all monitors. With the optional webcam che
 
 Input during breaks and the night lock: a low-level keyboard hook blocks the Windows key, Alt+Tab, Alt+F4, Alt+Esc, Ctrl+Esc and Ctrl+Shift+Esc. Ctrl+Alt+Del and the Windows security screen are not intercepted.
 
-Night lock: from bedtime until 08:00, on all monitors. It can be lifted only for a limited time. A USB key (created in Settings and written to a removable drive) unlocks the screen for 30 minutes, up to 7 times per night. An emergency code shown on the lock screen unlocks it for 30 minutes after a waiting period that starts when the code is entered (1 minute by default; the user can set 0 to 60 minutes in Settings; 0 means the code works at once), up to 3 times per night. Afterwards the lock returns until 08:00. The computer goes to sleep 10 minutes after the night lock appears, unless the user ticked "AI is working in the background" in the bedtime report and AI tools are running; in that case sleep follows once they have been idle for 10 minutes.
+Night lock: from bedtime until 08:00, on all monitors. It can be lifted only for a limited time. A USB key (created in Settings and written to a removable drive) unlocks the screen for 30 minutes, up to 7 times per night. An emergency code shown on the lock screen unlocks it for 30 minutes after a waiting period that starts when the code is entered (1 minute by default; the user can set 0 to 60 minutes in Settings; 0 means the code works at once), up to 3 times per night. Afterwards the lock returns until 08:00. By default the computer goes to sleep 10 minutes after the night lock appears, unless the user ticked "AI is working in the background" in the bedtime report and AI tools are running; in that case sleep follows once they have been idle for 10 minutes.
+
+Night action: in Settings, on the Night tab, the user can replace sleep with Hibernate, Shut down or Stay on. Each of these requires ticking a consent box under a description of the consequences. The action can be cancelled for the night on the lock screen. Hibernate and Shut down run at most once per night, only after 60 seconds without input and only when the microphone is free. Programs are never closed by force. While Windows is closing programs, the lock is lifted for up to 2 minutes so that the user can answer prompts about unsaved work.
+
+Programs that must not be disturbed: on the Programs tab the user can list up to 5 programs. While a listed program uses the microphone, plays sound for at least 5 seconds or is the front window with recent input, breaks and the night lock wait. The list is empty by default.
 
 One-click USB unlock: the Settings option "The USB key unlocks with one button, no code" is off by default.
 
 Restricted capabilities:
-- runFullTrust: the app is a Python (tkinter) desktop application with an embedded runtime. Full trust is needed for its windows, the tray icon, the low-level keyboard hook, and the system sleep call used after the night lock.
+- runFullTrust: the app is a Python (tkinter) desktop application with an embedded runtime. Full trust is needed for its windows, the tray icon, the low-level keyboard hook, and the system sleep, hibernate or shutdown call used after the night lock.
 - webcam (device capability): an optional face-presence check, used only on the break screen. Frames are processed in memory and are never stored or sent.
 
-Privacy: no network access, no accounts, no in-app purchases, no advertising, no analytics. Data stays on the device: settings, an event journal and an error log. The app does not record audio or video. It reads the Windows microphone and webcam access log only to detect calls.
+In the English interface the app is called "Anti-Overwork".
+
+Privacy: no network access, no accounts, no in-app purchases, no advertising, no analytics. Data stays on the device: settings, an event journal and an error log. The app does not record audio or video. It reads the Windows microphone and webcam access log and the list of programs that are recording or playing sound, to detect calls and listed programs in use. File names of listed programs are written to the local journal.
 
 Startup: the app registers a Windows startup task. The user can disable it in Settings > Apps > Startup.
 
