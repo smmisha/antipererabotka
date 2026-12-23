@@ -148,6 +148,7 @@ class Runtime:
             on_save=self.save_settings,
             on_key=self.make_key,
             on_programs=self._running_programs,
+            on_find=self._find_program,
             on_icons=self._program_icons,
             on_preview=self._preview,
         )
@@ -974,6 +975,16 @@ class Runtime:
         except Exception:
             self._record_error()
             return []
+
+    def _find_program(self, name: str) -> str | None:
+        """Имя программы, если она есть на компьютере, иначе пусто. None — проверить не удалось: тогда верим вписанному."""
+        try:
+            from . import icons
+
+            return icons.find(name)
+        except Exception:
+            self._record_error()
+            return None
 
     def _program_icons(self, names: list[str], px: int) -> dict[str, Image.Image]:
         """Значки программ для списка в настройках. Не прочитались — остаются имена."""

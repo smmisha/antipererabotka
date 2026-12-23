@@ -282,6 +282,7 @@ FORMATTED_TEXTS = frozenset({
     "stat_bypass", "stat_restart", "stat_ai", "tray_night", "tray_break", "tray_waiting", "program_warn_text",
     "power_left_sleep", "power_left_hibernate", "power_left_shutdown", "power_failed_sleep", "power_failed_hibernate",
     "power_failed_shutdown", "power_failed_awake", "power_reason_error", "settings_programs_full", "settings_error_program",
+    "settings_error_program_missing",
 })
 
 

@@ -11,7 +11,7 @@ from . import winapi
 from .ui_button import round_corners
 
 if TYPE_CHECKING:
-    from PIL import ImageTk
+    from PIL import Image, ImageTk
 
 BG = "#15171c"
 FG = "#e9e9ec"
@@ -20,6 +20,7 @@ WARN = "#f0b060"
 BUTTON = "#2d3440"
 BUTTON_ACTIVE = "#3b4555"
 ACCENT = "#3a7bd5"  # главное действие и знак: спокойный синий
+LOGO_OVERSAMPLE = 8  # во столько раз крупнее рисуем часы перед уменьшением
 ACCENT_ACTIVE = "#4d8ae0"
 ON_ACCENT = "#ffffff"  # текст на синей кнопке
 LINE = "#262b35"  # тонкие разделители между блоками
@@ -307,17 +308,46 @@ def _scale(widget: tk.Misc) -> float:
 
 
 def logo(frame: tk.Frame, bg: str, size: int = 40) -> tk.Canvas:
-    """Знак: часы со стрелками, без символа паузы. Рисуется линиями, файл-картинка не нужен. size — в пикселях при 96 DPI."""
+    """Знак: часы со стрелками, без символа паузы. Файл-картинка не нужен. size — в пикселях при 96 DPI."""
     px = round(size * _scale(frame))
     canvas = tk.Canvas(frame, width=px, height=px, bg=bg, highlightthickness=0)
     inset = px * 0.06
     hand = max(2, round(px / 12))
     mid = px / 2
+    try:
+        from PIL import ImageTk
+
+        canvas.image = ImageTk.PhotoImage(_smooth_logo(px, inset, hand), master=frame)  # ссылку держит холст
+        canvas.create_image(0, 0, image=canvas.image, anchor="nw")
+        return canvas
+    except Exception:  # знак — украшение: без Pillow блокировка всё равно появляется, а часы рисуем линиями без сглаживания
+        canvas.delete("all")
     canvas.create_oval(inset, inset, px - inset, px - inset, outline=ACCENT, width=hand)
     canvas.create_line(mid, mid, mid, px * 0.24, fill=ACCENT, width=hand, capstyle="round")
     canvas.create_line(mid, mid, px * 0.70, mid + px * 0.08, fill=ACCENT, width=hand, capstyle="round")
     canvas.create_oval(mid - hand, mid - hand, mid + hand, mid + hand, fill=ACCENT, outline="")
     return canvas
+
+
+def _smooth_logo(px: int, inset: float, hand: int) -> Image.Image:
+    """Те же часы крупнее, потом уменьшаем: у линий Tk сглаживания нет."""
+    from PIL import Image, ImageDraw
+
+    k = LOGO_OVERSAMPLE
+    image = Image.new("RGBA", (px * k, px * k), ACCENT + "00")  # прозрачный того же цвета: по краю не темнеет
+    draw = ImageDraw.Draw(image)
+    mid, width = px * k / 2, hand * k
+
+    def dot(x: float, y: float, radius: float) -> None:
+        draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=ACCENT)
+
+    edge = inset * k - width / 2  # у Tk обводка идёт по обе стороны линии, у Pillow — внутрь
+    draw.ellipse((edge, edge, px * k - edge, px * k - edge), outline=ACCENT, width=width)
+    for x, y in ((mid, px * k * 0.24), (px * k * 0.70, mid + px * k * 0.08)):
+        draw.line((mid, mid, x, y), fill=ACCENT, width=width)
+        dot(x, y, width / 2)
+    dot(mid, mid, width)
+    return image.resize((px, px), Image.Resampling.LANCZOS)
 
 
 def _button(frame: tk.Frame, command: Callable[[], None], primary: bool = False) -> tk.Button:

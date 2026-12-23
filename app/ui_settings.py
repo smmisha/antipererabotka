@@ -60,6 +60,7 @@ class SettingsWindow:
     on_save(изменения, язык, заменить_повреждённый_файл) → (сохранено, сообщение, файл_повреждён).
     on_key(диск) → (ключ_записан, сообщение).
     on_programs() → имена файлов запущенных программ с окном.
+    on_find(имя) → имя программы на этом компьютере, пусто — её нет, None — не проверить.
     on_icons(имена, размер) → значки по именам; каких нет, те без значка.
     on_preview(фон, ширина, высота) → картинка фона или None."""
 
@@ -71,6 +72,7 @@ class SettingsWindow:
         on_save: Callable[[dict, str, bool], tuple[bool, str, bool]],
         on_key: Callable[[str], tuple[bool, str]],
         on_programs: Callable[[], list[str]] | None = None,
+        on_find: Callable[[str], str | None] | None = None,
         on_icons: Callable[[list[str], int], dict[str, Image.Image]] | None = None,
         on_preview: Callable[[str, int, int], Image.Image | None] | None = None,
     ) -> None:
@@ -79,6 +81,7 @@ class SettingsWindow:
         self.on_save = on_save
         self.on_key = on_key
         self.on_programs = on_programs
+        self.on_find = on_find
         self.on_icons = on_icons
         self.on_preview = on_preview
         self.win: tk.Toplevel | None = None
@@ -518,15 +521,21 @@ class SettingsWindow:
         if not self._typed.get().strip():
             self._show_programs()
             return True
-        return self._add_program(self._typed.get())
+        return self._add_program(self._typed.get(), typed=True)
 
-    def _add_program(self, name: str) -> bool:
-        """Проверяет имя та же форма, что и при сохранении: она дописывает .exe, убирает повторы и отказывает."""
+    def _add_program(self, name: str, typed: bool = False) -> bool:
+        """Проверяет имя та же форма, что и при сохранении: она дописывает .exe, убирает повторы и отказывает. Вписанную программу ещё ищем на компьютере."""
         try:
             names = apply_form({"allowed_programs": "\n".join([*self._names(), name])}, Settings()).allowed_programs
         except FormError as exc:
             self._say(self._t[exc.key].format(**exc.params), WARN)
             return False
+        if typed and self.on_find and len(names) > len(self._names()):
+            found = self.on_find(names[-1])
+            if found == "":
+                self._say(self._t["settings_error_program_missing"].format(name=names[-1]), WARN)
+                return False
+            names = (*names[:-1], found or names[-1])
         self._say("", FG)
         self._vars["allowed_programs"].set("\n".join(names))
         if self._add_button is not None:

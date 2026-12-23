@@ -38,6 +38,7 @@ class App:
         self.previews = []
         self.icons = {}
         self.icon_calls = []
+        self.found = {}  # что ответит поиск программы; о других именах он не знает ничего
 
     def state(self):
         t = TEXTS[self.language]
@@ -73,6 +74,9 @@ class App:
         self.keys.append(drive)
         return True, "ключ записан"
 
+    def find(self, name):
+        return self.found.get(name)
+
     def load_icons(self, names, px):
         self.icon_calls.append(list(names))
         return {name: Image.new("RGBA", (px, px), self.icons[name]) for name in names if name in self.icons}
@@ -101,7 +105,7 @@ def window(root, unfocused):
     def open_with(app=None, scale=SCALES[1]):
         root.tk.call("tk", "scaling", scale)
         app = app or App()
-        sw = SettingsWindow(root, view=app.view, on_save=app.save, on_key=app.key, on_programs=lambda: app.running, on_icons=app.load_icons, on_preview=app.preview)
+        sw = SettingsWindow(root, view=app.view, on_save=app.save, on_key=app.key, on_programs=lambda: app.running, on_find=app.find, on_icons=app.load_icons, on_preview=app.preview)
         sw.open()
         root.update()
         opened.append(sw)
@@ -545,6 +549,33 @@ def test_typed_name_gets_exe_and_refused_names_are_explained(window):
     button(sw, RU["settings_programs_add"]).invoke()
     assert sw._vars["allowed_programs"].get() == "Zoom.exe"
     assert not sw._message.cget("text") or not sw._message.winfo_manager()
+
+
+def test_typed_program_must_exist_on_this_computer(root, window):
+    sw, app = window(FormApp())
+    app.found = {"gbgbgr55.exe": "", "zoom.exe": "Zoom.exe"}
+    sw._add_button.invoke()
+    sw._typed.set("gbgbgr55")
+    button(sw, RU["settings_programs_add"]).invoke()
+    assert sw._message.cget("text") == RU["settings_error_program_missing"].format(name="gbgbgr55.exe")
+    assert sw._vars["allowed_programs"].get() == "" and sw._typed.get() == "gbgbgr55"  # имя можно исправить
+    sw._save_button.invoke()
+    assert app.saved == []
+    sw._typed.set("zoom")
+    button(sw, RU["settings_programs_add"]).invoke()
+    assert sw._vars["allowed_programs"].get() == "Zoom.exe"  # имя как на диске
+
+
+def test_program_that_was_saved_earlier_and_is_gone_does_not_block_saving(window):
+    app = FormApp()
+    app.settings = replace(app.settings, allowed_programs=("gone.exe",))
+    app.found = {"gone.exe": ""}
+    app.running = ["chrome.exe"]
+    sw, _ = window(app)
+    sw._add_button.invoke()
+    button(sw, "chrome.exe").invoke()
+    sw._save_button.invoke()
+    assert app.settings.allowed_programs == ("gone.exe", "chrome.exe")
 
 
 def test_typed_name_is_not_lost_on_save(root, window):

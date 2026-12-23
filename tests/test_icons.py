@@ -112,6 +112,21 @@ def test_own_path_is_read():
     assert winapi.process_path(0) == ""
 
 
+def test_find_gives_the_name_as_on_disk(sources):
+    sources["_registered"] = [r"C:\x\Zoom.exe"]
+    sources["files"] = {r"C:\x\Zoom.exe"}
+    assert icons.find("zoom.EXE") == "Zoom.exe"
+    assert icons.find("gbgbgr55.exe") == ""
+
+
+def test_failed_search_does_not_refuse_the_name(monkeypatch):
+    errors = []
+    host = type("Host", (), {"_record_error": lambda self: errors.append(1)})()
+    monkeypatch.setattr(icons, "_paths", lambda names: 1 / 0)
+    assert runtime.Runtime._find_program(host, "Zoom.exe") is None
+    assert errors == [1]
+
+
 def test_icon_failure_leaves_names_and_is_recorded(monkeypatch):
     class Host:
         errors = 0

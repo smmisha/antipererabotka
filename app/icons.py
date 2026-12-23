@@ -1,4 +1,4 @@
-"""Значки программ для окна настроек: из exe, которые уже есть на компьютере.
+"""Программы этого компьютера для окна настроек: есть ли такая и какой у неё значок. Значки берём из самих exe.
 В настройках хранится только имя файла, поэтому путь ищем при каждом открытии: у запущенного процесса, затем в записях Windows. Путь никуда не пишется."""
 
 from __future__ import annotations
@@ -94,6 +94,11 @@ def load(names: list[str], px: int) -> dict[str, Image.Image]:
     if None in found.values() and (stock := _stock(px)) is not None:
         found = {name: image or stock for name, image in found.items()}
     return {name: image for name, image in found.items() if image is not None}
+
+
+def find(name: str) -> str:
+    """Имя exe так, как оно записано на диске. Пусто — на этом компьютере такой программы не нашли."""
+    return os.path.basename(_paths([name]).get(name.lower(), ""))
 
 
 # --- Путь к exe ---------------------------------------------------------------------------------------------------------

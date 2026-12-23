@@ -534,3 +534,19 @@ def test_focus_stays_on_a_button_reached_by_the_tab_key(root, screen, monitors, 
     root.after_cancel(screen._after)
     screen._keep_front()
     assert returned == [screen._entry]
+
+
+def test_logo_is_smooth(root):
+    canvas = ui_lock.logo(root, ui_lock.BG, size=28)
+    assert [canvas.type(item) for item in canvas.find_all()] == ["image"]
+    px = canvas.image.width()
+    alphas = {a for _, a in ui_lock._smooth_logo(px, px * 0.06, 3).getchannel("A").getcolors()}
+    assert {0, 255} < alphas  # есть полупрозрачные точки по краям
+    canvas.destroy()
+
+
+def test_logo_without_pillow_is_drawn_with_lines(root, monkeypatch):
+    monkeypatch.setattr(ui_lock, "_smooth_logo", lambda *args: 1 / 0)
+    canvas = ui_lock.logo(root, ui_lock.BG)
+    assert [canvas.type(item) for item in canvas.find_all()] == ["oval", "line", "line", "oval"]
+    canvas.destroy()
