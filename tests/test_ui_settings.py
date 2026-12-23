@@ -36,6 +36,8 @@ class App:
         self.keys = []
         self.running = ["Zoom.exe", "explorer.exe", "chrome.exe"]
         self.previews = []
+        self.icons = {}
+        self.icon_calls = []
 
     def state(self):
         t = TEXTS[self.language]
@@ -71,6 +73,10 @@ class App:
         self.keys.append(drive)
         return True, "ключ записан"
 
+    def load_icons(self, names, px):
+        self.icon_calls.append(list(names))
+        return {name: Image.new("RGBA", (px, px), self.icons[name]) for name in names if name in self.icons}
+
     def preview(self, name, width, height):
         self.previews.append((name, width, height))
         return Image.new("RGB", (width, height), "#224466")
@@ -95,7 +101,7 @@ def window(root, unfocused):
     def open_with(app=None, scale=SCALES[1]):
         root.tk.call("tk", "scaling", scale)
         app = app or App()
-        sw = SettingsWindow(root, view=app.view, on_save=app.save, on_key=app.key, on_programs=lambda: app.running, on_preview=app.preview)
+        sw = SettingsWindow(root, view=app.view, on_save=app.save, on_key=app.key, on_programs=lambda: app.running, on_icons=app.load_icons, on_preview=app.preview)
         sw.open()
         root.update()
         opened.append(sw)
@@ -151,6 +157,7 @@ def test_narrowest_window_does_not_clip(root, window, language, scale):
     app = App(language, key_present=True, hibernate=False)
     app.settings = replace(app.settings, allowed_programs=("LongProgramName" * 4 + ".exe", "Zoom.exe"))
     app.running = ["OtherLongWindow" * 4 + ".exe", "chrome.exe", "Code.exe"]
+    app.icons = dict.fromkeys([*app.settings.allowed_programs, *app.running], "red")
     sw, app = window(app, scale)
     sw._say(TEXTS[language]["settings_file_broken"].format(error="x" * 40), "red")
     sw._replace_button.grid()
@@ -510,6 +517,23 @@ def test_running_program_is_added_and_removed(root, window):
     assert app.settings.allowed_programs == ()
 
 
+def test_programs_show_their_icons(root, window):
+    app = App()
+    app.settings = replace(app.settings, allowed_programs=("Zoom.exe", "gone.exe"))
+    app.running = ["chrome.exe", "plain.exe"]
+    app.icons = {"Zoom.exe": "blue", "chrome.exe": "green"}
+    sw, _ = window(app)
+    show(root, sw, "settings_tab_programs")
+    labels = {w.cget("text"): w for w in descendants(sw._programs, tk.Label) if w.cget("text")}
+    assert len([w for w in descendants(sw._programs, tk.Label) if w.cget("image")]) == 1
+    assert labels["Zoom.exe"].winfo_rootx() == labels["gone.exe"].winfo_rootx()  # без значка имя не съезжает
+    sw._add_button.invoke()
+    assert button(sw, "chrome.exe").cget("image") and not button(sw, "plain.exe").cget("image")
+    button(sw, "chrome.exe").invoke()
+    assert len([w for w in descendants(sw._programs, tk.Label) if w.cget("image")]) == 2
+    assert app.icon_calls == [["Zoom.exe", "gone.exe"], ["chrome.exe", "plain.exe"]]  # каждое имя ищем один раз
+
+
 def test_typed_name_gets_exe_and_refused_names_are_explained(window):
     sw, app = window()
     sw._add_button.invoke()
@@ -662,4 +686,4 @@ def test_window_does_not_depend_on_windows_modules():
     """Программы и фон приходят через on_programs и on_preview."""
     tree = ast.parse((Path(winapi.__file__).parent / "ui_settings.py").read_text(encoding="utf-8"))
     names = {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
-    assert not names & {"programs", "backdrop"}
+    assert not names & {"programs", "backdrop", "icons"}

@@ -3,7 +3,7 @@ import tkinter as tk
 
 import pytest
 
-from app import programs, winapi
+from app import icons, programs, winapi
 
 
 class PowerGuard:
@@ -32,6 +32,7 @@ def quiet_programs(monkeypatch):
     monkeypatch.setattr(programs, "read_audio", lambda: programs.AudioSample(frozenset(), frozenset(), time.monotonic()))
     monkeypatch.setattr(programs, "front_name", lambda: "")
     monkeypatch.setattr(programs, "running", lambda: [])
+    monkeypatch.setattr(icons, "load", lambda names, px: {})  # настоящие значки читает только tests/test_icons.py
 
 
 @pytest.fixture(autouse=True)

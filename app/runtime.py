@@ -148,6 +148,7 @@ class Runtime:
             on_save=self.save_settings,
             on_key=self.make_key,
             on_programs=self._running_programs,
+            on_icons=self._program_icons,
             on_preview=self._preview,
         )
         self._audio = programs.AudioWatch()
@@ -973,6 +974,16 @@ class Runtime:
         except Exception:
             self._record_error()
             return []
+
+    def _program_icons(self, names: list[str], px: int) -> dict[str, Image.Image]:
+        """Значки программ для списка в настройках. Не прочитались — остаются имена."""
+        try:
+            from . import icons  # не вверху, как и фон: сбой Pillow не должен мешать запуску
+
+            return icons.load(names, px)
+        except Exception:
+            self._record_error()
+            return {}
 
     def _preview(self, name: str, width: int, height: int) -> Image.Image | None:
         """Фон для окна настроек, как на перерыве: ночью он почти чёрный, в уменьшенном виде не разобрать."""

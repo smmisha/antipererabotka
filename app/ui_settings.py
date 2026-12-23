@@ -36,6 +36,8 @@ MIN_SIZE = (460, 420)
 CONFIRM_MS = 6000  # столько ждём повторного нажатия
 PREVIEW_FROM = (1920, 1200)  # фон рисуем как для настоящего экрана и уменьшаем: пропорции те же
 PREVIEW_WIDTH = 256  # ширина образца фона при масштабе 100 %
+ICON_SIZE = 24  # значок программы при масштабе 100 %
+ICON_GAP = 10  # от значка до имени
 
 POWER_INFO = {
     "sleep": "power_info_sleep",
@@ -58,6 +60,7 @@ class SettingsWindow:
     on_save(изменения, язык, заменить_повреждённый_файл) → (сохранено, сообщение, файл_повреждён).
     on_key(диск) → (ключ_записан, сообщение).
     on_programs() → имена файлов запущенных программ с окном.
+    on_icons(имена, размер) → значки по именам; каких нет, те без значка.
     on_preview(фон, ширина, высота) → картинка фона или None."""
 
     def __init__(
@@ -68,6 +71,7 @@ class SettingsWindow:
         on_save: Callable[[dict, str, bool], tuple[bool, str, bool]],
         on_key: Callable[[str], tuple[bool, str]],
         on_programs: Callable[[], list[str]] | None = None,
+        on_icons: Callable[[list[str], int], dict[str, Image.Image]] | None = None,
         on_preview: Callable[[str, int, int], Image.Image | None] | None = None,
     ) -> None:
         self.root = root
@@ -75,6 +79,7 @@ class SettingsWindow:
         self.on_save = on_save
         self.on_key = on_key
         self.on_programs = on_programs
+        self.on_icons = on_icons
         self.on_preview = on_preview
         self.win: tk.Toplevel | None = None
         self._built = False
@@ -150,6 +155,8 @@ class SettingsWindow:
         t = self._t = view["texts"]
         self._scale = float(win.tk.call("tk", "scaling")) * 72 / 96  # масштаб Windows
         self._button_room = round(BUTTON_ROOM + BUTTON_FRAME * self._scale)
+        self._icon_px = round(ICON_SIZE * self._scale)
+        self._icons: dict[str, ImageTk.PhotoImage | None] = {}  # Tk не держит ссылку на картинку; None — значка нет, второй раз не ищем
         # Что переносить по ширине окна, сколько ширины занято рядом и на сколько столбцов она делится.
         self._wrapped: list[tuple[tk.Widget, int, int]] = []
         self._width = 0
@@ -409,6 +416,13 @@ class SettingsWindow:
     def _names(self) -> list[str]:
         return self._vars["allowed_programs"].get().split("\n") if self._vars["allowed_programs"].get() else []
 
+    def _load_icons(self, names: list[str]) -> None:
+        """Читаем разом и один раз за открытие окна: список перерисовывается при каждом изменении."""
+        missing = [name for name in names if name not in self._icons]
+        if missing and self.on_icons:
+            images = self.on_icons(missing, self._icon_px)
+            self._icons |= {name: ImageTk.PhotoImage(images[name], master=self.win) if name in images else None for name in missing}
+
     def _show_programs(self) -> None:
         """Список рисуем заново при каждом изменении; открытая панель добавления при этом закрывается."""
         t, frame = self._t, self._programs
@@ -419,17 +433,22 @@ class SettingsWindow:
         self._add_button: tk.Button | None = None
         self._removes: list[tk.Button] = []
         names = self._names()
+        self._load_icons(names)
+        icon_room = self._icon_px + ICON_GAP
         if not names:
             self._text(frame, t["settings_programs_empty"], SMALL_FONT, FG).pack(anchor="w", pady=(0, 6))
         for name in names:
             row = tk.Frame(frame, bg=BG)
             row.pack(fill="x")
-            row.columnconfigure(0, weight=1)
+            row.columnconfigure(0, minsize=icon_room)  # без значка имена всё равно стоят в один столбец
+            row.columnconfigure(1, weight=1)
             remove = _button(row, t["settings_programs_remove"], lambda name=name: self._remove_program(name))
             self._removes.append(remove)
-            remove.grid(row=0, column=1, padx=(16, 0), pady=6)
-            self._text(row, name, SMALL_FONT, FG, remove.winfo_reqwidth() + 16).grid(row=0, column=0, sticky="w")
-            _rule(row).grid(row=1, column=0, columnspan=2, sticky="ew")
+            remove.grid(row=0, column=2, padx=(16, 0), pady=6)
+            if icon := self._icons.get(name):
+                tk.Label(row, image=icon, bg=BG, borderwidth=0).grid(row=0, column=0, sticky="w")
+            self._text(row, name, SMALL_FONT, FG, icon_room + remove.winfo_reqwidth() + 16).grid(row=0, column=1, sticky="w")
+            _rule(row).grid(row=1, column=0, columnspan=3, sticky="ew")
         if len(names) < PROGRAMS_MAX:
             self._add_button = _button(frame, t["settings_programs_add"], self._open_panel)
             self._wrap_later(self._add_button, self._button_room)
@@ -480,12 +499,16 @@ class SettingsWindow:
         entry.focus_set()
         taken = REFUSED_PROGRAMS | {name.lower() for name in self._names()}
         names = sorted({n for n in self.on_programs() if n.lower() not in taken}, key=str.lower) if self.on_programs else []
+        self._load_icons(names)
         for column in (0, 1):
             running.columnconfigure(column, weight=1, uniform="running")
         for index, name in enumerate(names):
             button = _button(running, name, lambda name=name: self._pick_program(name))
             button.config(anchor="w", justify="left")
-            self._wrap_later(button, self._button_room, columns=2)
+            icon = self._icons.get(name)
+            if icon:
+                button.config(image=icon, compound="left", padx=ICON_GAP)  # этот же отступ Tk ставит между значком и именем
+            self._wrap_later(button, self._button_room + (self._icon_px + ICON_GAP if icon else 0), columns=2)
             button.grid(row=index // 2, column=index % 2, sticky="nsew", padx=(GAP // 2, 0) if index % 2 else (0, GAP // 2), pady=(0, GAP))
         self._fit()
         self.root.after_idle(lambda: panel.winfo_exists() and self._see(panel))

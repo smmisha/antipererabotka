@@ -346,13 +346,18 @@ PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 def process_name(pid: int) -> str:
     """Имя exe-файла одного процесса. Пусто — процесса нет или Windows не дала его открыть."""
+    return os.path.basename(process_path(pid))
+
+
+def process_path(pid: int) -> str:
+    """Полный путь к exe-файлу процесса. Пусто — как у process_name."""
     handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
         return ""
     try:
         path = ctypes.create_unicode_buffer(32768)
         size = wintypes.DWORD(len(path))
-        return os.path.basename(path.value) if kernel32.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size)) else ""
+        return path.value if kernel32.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size)) else ""
     finally:
         kernel32.CloseHandle(handle)
 
