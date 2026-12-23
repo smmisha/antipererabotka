@@ -47,6 +47,7 @@ ENDING_KINDS = (
     "test_exit",
     "break_cancelled",
     "ai_mode_end",  # конец режима «ИИ» (тишина, ai_cap_time, разблокировка или утро) — штатный конец блокировки
+    "exception_start",  # экран снят из-за программы из списка: сбой после этого — не обход
 )
 
 
@@ -133,6 +134,7 @@ def _readable(ts) -> bool:
 class Storage:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
+        self.durable = str(path) != ":memory:"  # журнал в памяти не переживёт выключения: попытку этой ночи после него не узнать
         self.db = sqlite3.connect(path, timeout=5)
         self.db.text_factory = _text  # байты не UTF-8 не роняют выборку (см. _text)
         self.db.executescript(SCHEMA)

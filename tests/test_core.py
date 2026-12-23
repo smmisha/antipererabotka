@@ -1,6 +1,8 @@
 from dataclasses import replace
 from datetime import datetime, timedelta
 
+import pytest
+
 from app.config import Settings, short_settings
 from app.core import CODE_ALPHABET, Core, bypass_event, flash_code, flash_window, key_hash, key_matches, restored_active, usb_key_allowed
 
@@ -148,6 +150,20 @@ def test_break_on_screen_goes_away_during_a_call_and_returns_after_it():
     events = t.run(1)
     assert core.break_visible
     assert "break_shown" in kinds(events)
+
+
+@pytest.mark.parametrize("call_s, left", [(15, 180), (300, 300)])
+def test_a_short_call_continues_the_break_and_a_long_one_starts_it_again(call_s, left):
+    core = Core(NORMAL, datetime(2026, 10, 25, 10, 0))
+    core.restore_active(3600)
+    t = Ticker(core, datetime(2026, 10, 25, 10, 0))
+    t.run(120, idle=600)
+    assert core.break_wait_left(t.now) == pytest.approx(180, abs=2)
+    t.run(call_s, in_call=True)
+    assert not core.break_visible
+    t.run(1, idle=600)
+    assert core.break_visible
+    assert core.break_wait_left(t.now) == pytest.approx(left, abs=2)
 
 
 def test_night_lock_is_not_postponed_by_a_call():

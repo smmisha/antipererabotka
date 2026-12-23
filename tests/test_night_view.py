@@ -134,6 +134,7 @@ def shown(w):
 
 
 INPUT = {"entry", "button", "hint", "message"}
+POWER = {"power", "power_text", "power_button"}  # когда компьютер уснёт и «Отменить на эту ночь»
 
 
 def test_widgets_with_attempts_left(root):
@@ -143,13 +144,13 @@ def test_widgets_with_attempts_left(root):
 
 def test_widgets_after_both_limits_are_spent(root):
     visible = shown(widgets_for(root, night_view(locked_core(flash_used=2, emergency_used=1), SECRET)))
-    assert visible == {"logo", "title", "now", "code_label"}
+    assert visible == {"logo", "title", "now", "code_label"} | POWER
 
 
 def test_no_input_while_the_only_code_left_needs_the_flash(root):
     core = locked_core(emergency_used=1)
     visible = shown(widgets_for(root, night_view(core)))
-    assert visible == {"logo", "title", "now", "flash_label", "code_label"}
+    assert visible == {"logo", "title", "now", "flash_label", "code_label"} | POWER
     visible = shown(widgets_for(root, night_view(core, SECRET)))  # флешку вставили: поле возвращается
     assert INPUT | {"flash_code"} <= visible
     assert "code" not in visible
@@ -162,7 +163,7 @@ def test_dark_view_after_both_limits_has_no_field(root):
 
 def test_waiting_after_the_last_accepted_code_shows_only_the_wait(root):
     core = locked_core(flash_used=2, emergency_used=1, accepted_at=NIGHT)
-    assert shown(widgets_for(root, night_view(core))) == {"logo", "title", "now", "wait"}
+    assert shown(widgets_for(root, night_view(core))) == {"logo", "title", "now", "wait"}  # кнопка отмены ночного действия рядом с отсчётом читалась бы как отмена разблокировки
 
 
 # Разблокировка флешкой одной кнопкой (usb_one_click)

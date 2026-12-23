@@ -5,9 +5,13 @@ from __future__ import annotations
 import tkinter as tk
 from collections.abc import Callable
 from tkinter import ttk
+from typing import TYPE_CHECKING
 
 from . import winapi
 from .ui_button import round_corners
+
+if TYPE_CHECKING:
+    from PIL import ImageTk
 
 BG = "#15171c"
 FG = "#e9e9ec"
@@ -26,6 +30,12 @@ TITLE_FONT = ("Segoe UI", 36, "bold")
 TEXT_FONT = ("Segoe UI", 18)
 SMALL_FONT = ("Segoe UI", 13)
 CODE_FONT = ("Consolas", 24, "bold")
+COMPACT_TITLE_FONT = ("Segoe UI", 24, "bold")
+ROW_PAD = {"break": 12, "night": 10}  # отступ сверху и снизу каждой строки
+COMPACT_PAD = 2
+SCREEN_MARGIN = 40  # содержимое выше монитора минус этот запас — сжатый вид
+WRAP = 1100
+POWER_WRAP = 520  # в пикселях при 96 DPI: длинный отказ с кнопкой рядом остаётся не шире поля кода
 
 
 def dark_scrollbar(master: tk.Misc, command: Callable[..., object]) -> ttk.Scrollbar:
@@ -56,15 +66,21 @@ class LockScreen:
         on_code: Callable[[str], str],
         on_test_exit: Callable[[], None] | None = None,
         on_key: Callable[[], str] | None = None,
+        on_cancel: Callable[[], None] | None = None,
     ) -> None:
         self.root = root
         self.on_water = on_water
         self.on_snooze = on_snooze
         self.on_code = on_code
         self.on_key = on_key  # «Разблокировать флешкой»: возвращает текст для строки сообщения, '' — открыто
+        self.on_cancel = on_cancel  # «Отменить на эту ночь»: ночное действие с компьютером
         self.mode: str | None = None
         self._wins: list[tuple[tk.Toplevel, dict]] = []
         self._rects: list[tuple[int, int, int, int]] = []  # прямоугольник монитора для каждого окна из _wins
+        self._compact: set[tk.Toplevel] = set()  # окна в сжатом виде: обратно не возвращаются до hide(), чтобы экран не прыгал
+        self._painted: dict[tk.Toplevel, tuple[str, tuple[int, int]]] = {}  # имя фона и место под виджеты, для которых он нарисован
+        self._backs: dict[tk.Toplevel, tk.Label] = {}
+        self._photos: dict[tuple, ImageTk.PhotoImage] = {}  # Tk не держит ссылку на картинку; у одинаковых мониторов она одна
         self._view: dict = {}
         self._after: str | None = None
         self._entry: tk.Entry | None = None
@@ -74,21 +90,84 @@ class LockScreen:
 
     def show(self, mode: str, view: dict) -> None:
         dark = mode == "night" and bool(view.get("ai_view"))  # режим «ИИ» — та же ночная блокировка, другой вид
-        if self.mode != mode or self._dark != dark:
-            self.hide()
-            self.mode = mode
-            self._dark = dark
-            self._build(mode)
-        else:
-            for rect in winapi.monitor_rects():  # монитор подключили при показанной блокировке: окно только для него
-                if rect not in self._rects:
-                    self._add_window(mode, rect)
-        self._view = view
-        for _win, w in self._wins:
-            if mode == "break":
-                _update_break(w, view)
+        rects = winapi.monitor_rects()
+        fresh = self.mode != mode or self._dark != dark
+        building = fresh or any(rect not in self._rects for rect in rects)
+        try:
+            if fresh:
+                self.hide()
+                self.mode = mode
+                self._dark = dark
+                self._build(mode, rects)
             else:
-                _update_night(w, view)
+                for rect in rects:  # монитор подключили при показанной блокировке: окно только для него
+                    if rect not in self._rects:
+                        self._add_window(mode, rect)
+            self._view = view
+            update = _update_break if mode == "break" else _update_night
+            for (win, w), rect in zip(self._wins, self._rects):
+                update(w, view)
+                if win not in self._compact and _content_size(w, ROW_PAD[mode])[1] > rect[3] - SCREEN_MARGIN:
+                    self._compact.add(win)
+                    _make_compact(w, title=not dark)
+                    update(w, view)  # новый отступ вернул на экран и скрытые строки
+        except Exception:
+            if building:  # недостроенных окон не оставляем: следующий show() построит всё заново, вместе с фокусом
+                self.hide()
+            raise
+
+    def paint(self, name: str) -> None:
+        """Рисует фон под виджетами. Вызывается каждую секунду, но рисует только новое: другой фон, новый монитор
+        или содержимое, которое переросло своё место. Ошибка рисования уходит наружу один раз, экран остаётся ровным."""
+        if self._dark:
+            name = "plain"  # спокойный вид режима «ИИ» всегда без рисунка
+        jobs = []
+        for (win, w), rect in zip(self._wins, self._rects):
+            pad = COMPACT_PAD if win in self._compact else ROW_PAD[self.mode]
+            zone = _content_size(w, pad, reserve=True)
+            done, had = self._painted.get(win, ("plain", (0, 0)))
+            if done == name and (name == "plain" or (zone[0] <= had[0] and zone[1] <= had[1])):
+                continue
+            if done == name:
+                zone = max(zone[0], had[0]), max(zone[1], had[1])  # место только растёт: рисунок не дёргается туда и обратно
+            self._painted[win] = (name, zone)  # до рисования: сбой не повторяется каждую секунду
+            jobs.append((win, rect[2:], zone))
+        if not jobs:
+            return
+        try:
+            for win, size, zone in jobs:
+                self._set_back(win, None if name == "plain" else self._photo(name, size, zone))
+        except Exception:
+            for win, _size, _zone in jobs:
+                self._set_back(win, None)
+            raise
+        finally:
+            used = {(done, rect[2:], zone) for (win, _), rect in zip(self._wins, self._rects) if win in self._painted for done, zone in [self._painted[win]]}
+            self._photos = {key: photo for key, photo in self._photos.items() if key in used}
+
+    def _photo(self, name: str, size: tuple[int, int], zone: tuple[int, int]) -> ImageTk.PhotoImage:
+        # Импорт здесь, а не вверху: backdrop берёт цвета из этого модуля, а сбой Pillow не должен мешать блокировке.
+        from PIL import ImageTk
+
+        from . import backdrop
+
+        key = (name, size, zone)
+        if key not in self._photos:
+            image = backdrop.render(name, self.mode, *size, _scale(self.root), zone)
+            self._photos[key] = ImageTk.PhotoImage(image, master=self.root)
+        return self._photos[key]
+
+    def _set_back(self, win: tk.Toplevel, photo: ImageTk.PhotoImage | None) -> None:
+        back = self._backs.get(win)
+        if photo is None:
+            if back is not None:
+                self._backs.pop(win).destroy()
+        elif back is not None:
+            back.config(image=photo)
+        else:
+            back = self._backs[win] = tk.Label(win, image=photo, bg=BG, bd=0, highlightthickness=0, padx=0, pady=0)
+            back.place(relwidth=1, relheight=1)
+            back.lower()  # под содержимое
 
     def hide(self) -> None:
         if self._after is not None:
@@ -98,11 +177,15 @@ class LockScreen:
             win.destroy()
         self._wins = []
         self._rects = []
+        self._compact = set()
+        self._painted = {}
+        self._backs = {}
+        self._photos = {}  # после окон: Label до конца держит имя картинки
         self._entry = None
         self.mode = None
 
-    def _build(self, mode: str) -> None:
-        rects = winapi.monitor_rects() or [(0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight())]
+    def _build(self, mode: str, rects: list[tuple[int, int, int, int]]) -> None:
+        rects = rects or [(0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight())]
         for rect in rects:
             self._add_window(mode, rect)
         self._after = self.root.after(1000, self._keep_front)
@@ -115,18 +198,20 @@ class LockScreen:
         x, y, width, height = rect
         bg = DARK_BG if self._dark else BG
         win = tk.Toplevel(self.root)
+        widgets: dict = {}
+        self._wins.append((win, widgets))  # сразу: если дальше случится ошибка, hide() уберёт и это окно
+        self._rects.append(rect)
         win.overrideredirect(True)
         win.geometry(f"{width}x{height}+{x}+{y}")
         win.configure(bg=bg)
         win.attributes("-topmost", True)
         frame = tk.Frame(win, bg=bg)
         frame.pack(expand=True)
-        if mode == "break":
-            widgets = self._break_widgets(frame)
-        else:
-            widgets = self._night_widgets(frame)
-        self._wins.append((win, widgets))
-        self._rects.append(rect)
+        widgets.update(self._break_widgets(frame) if mode == "break" else self._night_widgets(frame))
+        if width - SCREEN_MARGIN < WRAP:  # узкий или повёрнутый монитор: строки переносятся, а не обрезаются
+            for widget in widgets.values():
+                if isinstance(widget, tk.Label):
+                    widget.config(wraplength=min(int(str(widget.cget("wraplength"))), max(1, width - SCREEN_MARGIN)))
 
     def _keep_front(self) -> None:
         self._after = self.root.after(1000, self._keep_front)
@@ -137,7 +222,9 @@ class LockScreen:
             win = self._wins[0][0]
             winapi.foreground(int(win.wm_frame(), 16))
             if self.mode == "night" and self._entry is not None and self._entry.winfo_manager():  # поле на экране
-                if self.root.focus_get() is not self._entry:
+                focused = self.root.focus_get()
+                on_button = isinstance(focused, tk.Button) and focused.winfo_toplevel() is win and focused.winfo_ismapped()
+                if focused is not self._entry and not on_button:  # до кнопки дошли клавишей Tab: не отбираем
                     self._entry.focus_force()
             else:
                 win.focus_force()
@@ -152,7 +239,7 @@ class LockScreen:
             "banner": _label(frame, SMALL_FONT, MUTED),
         }
         for row, name in enumerate(w):
-            w[name].grid(row=row, column=0, pady=12)
+            w[name].grid(row=row, column=0, pady=ROW_PAD["break"])
         return w
 
     def _night_widgets(self, frame: tk.Frame) -> dict:
@@ -161,6 +248,7 @@ class LockScreen:
             "logo": logo(frame, bg, size=56),
             "title": _label(frame, TEXT_FONT if self._dark else TITLE_FONT, FG, bg),
             "now": _label(frame, TEXT_FONT, MUTED, bg),
+            "power": tk.Frame(frame, bg=bg),  # что будет с компьютером и «Отменить на эту ночь»
             "flash_label": _label(frame, SMALL_FONT, MUTED, bg),
             "flash_code": _label(frame, CODE_FONT, FG, bg),
             "flash_timer": _label(frame, SMALL_FONT, WARN, bg),
@@ -182,10 +270,17 @@ class LockScreen:
         key_button.config(command=lambda: self._key_click(w["message"]))
         entry.bind("<Return>", lambda _event: self._submit(entry, w["message"]))
         for row, name in enumerate(w):
-            w[name].grid(row=row, column=0, pady=10)
+            w[name].grid(row=row, column=0, pady=ROW_PAD["night"])
         button.grid(row=0, column=1, padx=8)  # в строке кнопок «Проверить код» справа, «Разблокировать флешкой» слева
         key_button.grid(row=0, column=0, padx=8)
         w["button"], w["key_button"] = button, key_button
+        power_text = _label(w["power"], SMALL_FONT, FG, bg)
+        power_text.config(wraplength=round(POWER_WRAP * _scale(frame)))
+        power_button = _button(w["power"], self._cancel_click)
+        power_button.config(font=SMALL_FONT, padx=16, pady=4)  # меньше кнопок кода: отмена не главное действие экрана
+        power_text.grid(row=0, column=0, padx=8)
+        power_button.grid(row=0, column=1, padx=8)
+        w["power_text"], w["power_button"] = power_text, power_button
         return w
 
     def _submit(self, entry: tk.Entry, message: tk.Label) -> None:
@@ -197,14 +292,23 @@ class LockScreen:
         if self.on_key is not None:
             message.config(text=self.on_key())
 
+    def _cancel_click(self) -> None:
+        if self.on_cancel is not None:
+            self.on_cancel()
+
 
 def _label(frame: tk.Frame, font: tuple, fg: str, bg: str = BG) -> tk.Label:
-    return tk.Label(frame, font=font, fg=fg, bg=bg, wraplength=1100, justify="center")
+    return tk.Label(frame, font=font, fg=fg, bg=bg, wraplength=WRAP, justify="center")
+
+
+def _scale(widget: tk.Misc) -> float:
+    """Масштаб Windows, как у шрифтов: 1.0 — 96 DPI."""
+    return float(widget.tk.call("tk", "scaling")) * 72 / 96
 
 
 def logo(frame: tk.Frame, bg: str, size: int = 40) -> tk.Canvas:
     """Знак: часы со стрелками, без символа паузы. Рисуется линиями, файл-картинка не нужен. size — в пикселях при 96 DPI."""
-    px = round(size * float(frame.tk.call("tk", "scaling")) * 72 / 96)  # масштаб Windows, как у шрифтов
+    px = round(size * _scale(frame))
     canvas = tk.Canvas(frame, width=px, height=px, bg=bg, highlightthickness=0)
     inset = px * 0.06
     hand = max(2, round(px / 12))
@@ -260,6 +364,40 @@ def _toggle(widget: tk.Widget, shown: bool) -> None:
         widget.grid_remove()
 
 
+def _content_size(w: dict, pad: int, reserve: bool = False) -> tuple[int, int]:
+    """Ширина и высота столбца строк. Считаем сами: размер рамки Tk узнаёт только после показа окна, и экран мелькнул бы
+    в обычном виде. reserve — вместе со строками, которые могут появиться позже: код с флешки, кнопки. Строку «wait»
+    с ними не складываем: она видна вместо кодов. Баннер — редкость, на него место вырастет само."""
+
+    def cell(widget: tk.Widget) -> tuple[int, int]:
+        if not isinstance(widget, tk.Frame):
+            return widget.winfo_reqwidth(), widget.winfo_reqheight()
+        inner = widget.winfo_children() if reserve else widget.grid_slaves()
+        gaps = sum(2 * int(str(x.grid_info().get("padx", 0))) for x in inner)
+        return sum(x.winfo_reqwidth() for x in inner) + gaps, max((x.winfo_reqheight() for x in inner), default=0)
+
+    def column(names: list[str]) -> tuple[int, int]:
+        cells = [cell(w[name]) for name in names]
+        return max(width for width, _ in cells), sum(height + 2 * pad for _, height in cells)
+
+    rows = [name for name, widget in w.items() if widget.master is w["title"].master]
+    visible = [name for name in rows if w[name].winfo_manager()]
+    now = column(visible)
+    if not reserve:
+        return now
+    later = column([name for name in rows if name != "wait" and (name != "banner" or name in visible)])
+    return max(now[0], later[0]), max(now[1], later[1])
+
+
+def _make_compact(w: dict, title: bool) -> None:
+    """Сжатый вид для низкого экрана. title — уменьшить и заголовок: в тёмном виде он и так мелкий."""
+    for widget in w.values():
+        if widget.master is w["title"].master:
+            widget.grid_configure(pady=COMPACT_PAD)
+    if title:
+        w["title"].config(font=COMPACT_TITLE_FONT)
+
+
 def _update_break(w: dict, view: dict) -> None:
     w["title"].config(text=view["title"])
     w["countdown"].config(text=view["countdown"])
@@ -294,6 +432,13 @@ def _update_night(w: dict, view: dict) -> None:
     # В тёмном виде одна строка текста и поле кода: без «Проверить код» и подсказок, код вводится клавишей Enter. Кнопка флешки остаётся, если включена.
     _toggle(w["logo"], not dark)  # в тёмном виде режима «ИИ» знака нет: экран спокойный
     _toggle(w["now"], not dark)
+    power = "" if dark else view.get("power", "")
+    cancel = "" if dark else view.get("power_button", "")
+    w["power_text"].config(text=power)
+    w["power_button"].config(text=cancel)
+    _toggle(w["power_text"], bool(power))
+    _toggle(w["power_button"], bool(cancel))
+    _toggle(w["power"], bool(power or cancel))
     _toggle(w["hint"], typing and not dark)
     _toggle(w["button"], typing and not dark)
     key_shown = not waiting and bool(view["key_button"])  # флешка в порту и разблокировки на эту ночь есть

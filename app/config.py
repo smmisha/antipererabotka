@@ -46,6 +46,12 @@ INT_RANGES = {
 }
 BOOL_FIELDS = ("ai_mode_enabled", "break_presence", "apply_changes_now", "usb_one_click")
 AI_PROCESSES_MAX = 20
+PROGRAMS_MAX = 5
+PROGRAM_NAME_MAX = 64
+NIGHT_ACTIONS = ("sleep", "hibernate", "shutdown", "awake")
+ACK_ACTIONS = NIGHT_ACTIONS[1:]  # действуют только после согласия с последствиями
+ONCE_ACTIONS = ("hibernate", "shutdown")  # не больше одной попытки за ночь
+BACKGROUNDS = ("plain", "ridge", "lake", "yard", "herbs")
 
 
 class ConfigError(ValueError):
@@ -97,6 +103,10 @@ class Settings:
     ai_cpu_pct: float = 5  # загрузка дерева за 60 с, % одного ядра
     ai_io_kb: float = 200  # прочитано и записано деревом за 60 с, КБ
     ai_processes: tuple[str, ...] = AI_PROCESSES
+    allowed_programs: tuple[str, ...] = ()  # пока такая программа используется, перерыв и ночная блокировка ждут; только имена файлов: пути меняются и попали бы в журнал
+    night_action: str = "sleep"
+    night_action_ack: tuple[str, ...] = ()  # с последствиями каких действий человек согласился
+    lock_background: str = "plain"
     # Не хранится в файле: выставляет только профиль --test.
     test_mode: bool = False
 
@@ -168,6 +178,20 @@ def _minutes(hhmm) -> int:
     return hours * 60 + minutes
 
 
+def _check_programs(programs) -> tuple[str, ...]:
+    """Имена без повторов: регистр не важен, остаётся первое написание."""
+    if not isinstance(programs, list) or not all(
+        isinstance(p, str) and 1 <= len(p.strip()) <= PROGRAM_NAME_MAX and _writable(p) and not set(p) & set("\\/:") for p in programs
+    ):  # само значение не показываем: причина идёт в журнал, а в нём не должно быть путей
+        raise ConfigError(f"allowed_programs: список имён файлов вида Zoom.exe, до {PROGRAM_NAME_MAX} знаков и без пути")
+    unique: dict[str, str] = {}
+    for name in programs:
+        unique.setdefault(name.strip().lower(), name.strip())
+    if len(unique) > PROGRAMS_MAX:
+        raise ConfigError(f"allowed_programs: не больше {PROGRAMS_MAX} программ, получено {len(unique)}")
+    return tuple(unique.values())
+
+
 def _check_settings(section) -> dict:
     if not isinstance(section, dict):
         raise ConfigError("settings должен быть объектом")
@@ -193,6 +217,15 @@ def _check_settings(section) -> dict:
         ):
             raise ConfigError(f"ai_processes: список имён из 1–{AI_PROCESSES_MAX} строк, получено {procs!r}")
         values["ai_processes"] = tuple(procs)
+    if "allowed_programs" in values:
+        values["allowed_programs"] = _check_programs(values["allowed_programs"])
+    if "night_action" in values and values["night_action"] not in NIGHT_ACTIONS:
+        raise ConfigError(f"night_action: {', '.join(NIGHT_ACTIONS)}, получено {values['night_action']!r}")
+    if "night_action_ack" in values:  # непонятное согласие — это его отсутствие: действует обычный сон, файл остаётся рабочим
+        ack = values["night_action_ack"]
+        values["night_action_ack"] = tuple(a for a in ACK_ACTIONS if isinstance(ack, list) and a in ack)
+    if values.get("lock_background") not in BACKGROUNDS:  # из-за рисунка расписание терять нельзя
+        values.pop("lock_background", None)
     for name in TIME_FIELDS:
         if name in values:
             _minutes(values[name])
@@ -213,7 +246,7 @@ def _check_settings(section) -> dict:
 def validate(s: Settings) -> Settings:
     """Проверяет настройки по тем же правилам, что и config.json."""
     values = {k: v for k, v in asdict(s).items() if k != "test_mode"}
-    values["ai_processes"] = list(values["ai_processes"])
+    values = {k: list(v) if isinstance(v, tuple) else v for k, v in values.items()}  # в файле это списки
     _check_settings(values)
     return s
 
@@ -240,12 +273,15 @@ def settings_from_payload(data, has_key: bool) -> Settings:
 # остальные тексты выводятся как есть, и в них скобки допустимы. Новый format-вызов добавлять сюда; тест это проверяет.
 FORMATTED_TEXTS = frozenset({
     "first_run", "settings_file_broken", "settings_save_failed", "settings_saved_later", "settings_apply_note",
+    "settings_apply_note_now", "hours", "settings_error_ack", "settings_error_one_click",
     "settings_clock", "settings_default", "settings_error_order", "settings_error_no_exit", "settings_error_time",
     "settings_error_integer", "settings_error_number", "usb_write_failed", "usb_night", "usb_config_broken",
     "usb_not_removable", "usb_done", "break_wait_present", "break_wait", "break_snooze", "ai_dark", "ai_detected",
     "night_title", "night_now", "night_wait", "night_code_timer", "flash_timer", "warn_countdown", "report_warning",
     "report_left", "stat_active", "stat_water", "stat_snoozed", "stat_longest", "stat_emergency", "stat_usb",
-    "stat_bypass", "stat_restart", "stat_ai", "tray_night", "tray_break",
+    "stat_bypass", "stat_restart", "stat_ai", "tray_night", "tray_break", "tray_waiting", "program_warn_text",
+    "power_left_sleep", "power_left_hibernate", "power_left_shutdown", "power_failed_sleep", "power_failed_hibernate",
+    "power_failed_shutdown", "power_failed_awake", "power_reason_error", "settings_programs_full", "settings_error_program",
 })
 
 

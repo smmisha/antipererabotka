@@ -245,8 +245,7 @@ def test_file_reloaded_during_setup_does_not_finish_the_setup(app):
     assert app.core.setup_open
 
 
-def test_real_window_saves_through_the_runtime(root, app, monkeypatch):
-    monkeypatch.setattr(winapi, "foreground", lambda hwnd: None)
+def test_real_window_saves_through_the_runtime(root, app, unfocused):
     app.settings_ui = SettingsWindow(root, view=app._settings_view, on_save=app.save_settings, on_key=app.make_key)
     app.open_settings()
     try:

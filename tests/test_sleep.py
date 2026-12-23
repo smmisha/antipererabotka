@@ -40,14 +40,14 @@ class User:
 
 
 @pytest.mark.parametrize(
-    ("allowed", "answer", "power_calls", "screen_off", "payload"),
+    ("allowed", "answer", "power_calls", "screen_off", "payload", "accepted"),
     [
-        (0, 1, [], True, {"method": "monitor_off", "ok": False}),  # Modern Standby: гибернацию не просим
-        (1, 1, [(0, 0, 0)], False, {"method": "suspend", "ok": True}),
-        (1, 0, [(0, 0, 0)], True, {"method": "monitor_off", "ok": False}),
+        (0, 1, [], True, {"method": "monitor_off", "ok": False}, True),  # Modern Standby: гибернацию не просим, погашенный экран — не отказ
+        (1, 1, [(0, 0, 0)], False, {"method": "suspend", "ok": True}, True),
+        (1, 0, [(0, 0, 0)], True, {"method": "monitor_off", "ok": False}, False),
     ],
 )
-def test_sleep_method(tmp_path, monkeypatch, allowed, answer, power_calls, screen_off, payload):
+def test_sleep_method(tmp_path, monkeypatch, allowed, answer, power_calls, screen_off, payload, accepted):
     power, user = Power(allowed, answer), User()
     monkeypatch.setattr(winapi, "powrprof", power)
     monkeypatch.setattr(winapi, "user32", user)
@@ -55,7 +55,7 @@ def test_sleep_method(tmp_path, monkeypatch, allowed, answer, power_calls, scree
     rt.root = SimpleNamespace(winfo_id=lambda: OWN_HWND)
     logged = []
     rt.storage = SimpleNamespace(log=logged.extend)
-    rt._sleep(LOCK)
+    assert rt._sleep(LOCK) is accepted
     assert power.calls == power_calls
     assert user.calls == ([(OWN_HWND, 0x0112, 0xF170, 2)] if screen_off else [])
     assert [(e.kind, e.payload) for e in logged] == [("sleep", payload)]

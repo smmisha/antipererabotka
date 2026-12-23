@@ -8,11 +8,11 @@ import math
 import secrets
 import string
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, time, timedelta
 
 from .ai_watch import QuietTimer
-from .config import Settings, settings_payload
+from .config import ACK_ACTIONS, ONCE_ACTIONS, Settings, settings_payload
 
 # Без похожих знаков: 0/O, 1/l/I и строчная o (похожа на 0).
 CODE_ALPHABET = "".join(c for c in string.ascii_letters + string.digits if c not in "0O1lIo")
@@ -24,7 +24,13 @@ TEST_NIGHT_MIN = (3.0, 3.5, 4.0, 6.0)  # тест: отчёт, напомина�
 TEST_AI_CAP_MIN = 8.0  # тест: режим «ИИ» заканчивается не позже этого (минуты от старта)
 FINAL_WARNING_S = 60.0  # за столько секунд до блокировки окно отчёта показывается снова
 LOCK_STATES = ("break", "night")
+HOLD_QUIET_S = 60.0  # столько программа из списка молчит, прежде чем начнётся предупреждение: связь рвётся, гарнитуру меняют
+POWER_CALM_S = 60.0  # столько без ввода и помех до гибернации или выключения: за работой компьютер не выключаем
+POWER_WAIT_S = 120.0  # Windows приняла команду, а компьютер всё ещё работает: дольше блокировку не ждём
+POWER_FIELDS = ("night_action", "night_action_ack")
+DAY_FIELDS = ("allowed_programs", *POWER_FIELDS)  # днём вступают сразу, ночью ждут утра
 OFFSET_STEP_S = 900.0  # смещения местного времени от UTC кратны 15 минутам
+SHORT_CALL_S = 60  # звонок короче — это скорее проверка микрофона: начатый перерыв он не обнуляет
 # Сроки в местном времени: при сдвиге местного времени их переносим, чтобы длились столько же настоящих минут.
 LOCAL_TIMERS = ("break_since", "snooze_until", "_postponed_since", "lock_since", "_slept_at", "unlock_from", "unlock_until", "wait_until")
 
@@ -150,6 +156,11 @@ def restored_active(active_s: float, beat_at: datetime, now: datetime, idle_rese
     return 0.0
 
 
+def _with(base: Settings, source: Settings, names: tuple[str, ...]) -> Settings:
+    """Настройки base, в которых поля names взяты из source."""
+    return replace(base, **{name: getattr(source, name) for name in names})
+
+
 class Core:
     def __init__(
         self,
@@ -165,6 +176,7 @@ class Core:
         self._make_code = make_code or self._random_code
         self.active_s = 0.0
         self.break_since: datetime | None = None
+        self._served_s = 0.0  # сколько перерыва прошло до того, как его спрятал звонок
         self._break_present_s = 0.0  # сколько перерыва человек провёл у экрана: это время не идёт в счёт перерыва
         self.snoozed = False
         self.snooze_until: datetime | None = None
@@ -205,6 +217,18 @@ class Core:
         self._quiet: QuietTimer | None = None
         self._final_for: datetime | None = None
         self._setup_open = setup_open  # первая настройка при установке: пока не сохранена, применяется сразу
+        self._hold_s = 0.0  # сколько ещё ждут перерыв и блокировка из-за программы. По тикам: перевод часов срок не меняет
+        self._program = ""
+        self._reason = ""
+        self._in_use = False  # программа используется прямо сейчас, а не досчитывает тишину
+        self._night_held = False  # ночная блокировка должна быть на экране, но ждёт программу
+        self._power_calm_s = 0.0  # сколько подряд нет ввода и помех: только для гибернации и выключения
+        self._power_used = ""  # "tried" — попытка этой ночи истрачена, "cancelled" — действие отменили
+        self._power_until: datetime | None = None  # до какого утра действуют _power_used и power_error
+        self._power_running = ""  # Windows приняла команду, ждём её
+        self._power_wait_s = 0.0
+        self.power_ready = ""  # действие, которое пора начать на этом тике
+        self.power_error: tuple[str, str, int] | None = None  # (действие, причина, код Windows)
         self._night_skip_until = night_skip_until  # первое сохранение с «утром»: ночь до этого времени не блокируется
 
     def _random_code(self) -> str:
@@ -267,7 +291,109 @@ class Core:
             return None
         return max(0.0, (self.s.break_interval_min * 60 - self.active_s) / 60)
 
+    @property
+    def held_program(self) -> str:
+        """Программа, из-за которой ждут перерыв и блокировка. Пусто — никто не держит."""
+        return self._program if self._hold_s > 0 else ""
+
+    @property
+    def night_action(self) -> str:
+        """Что сделать с компьютером этой ночью. Без согласия с последствиями и после истраченной попытки это обычный сон."""
+        action = self.s.night_action
+        if action in ACK_ACTIONS and action not in self.s.night_action_ack:
+            return "sleep"
+        if action in ONCE_ACTIONS and self._power_used == "tried":
+            return "sleep"
+        return action
+
+    @property
+    def stay_awake(self) -> bool:
+        """Windows не должна засыпать сама: с первой ночной блокировки до утра."""
+        return self._night_started and self.night_action == "awake" and not self.s.test_mode
+
+    @property
+    def power_running(self) -> str:
+        return self._power_running
+
+    @property
+    def power_cancelled(self) -> bool:
+        return self._power_used == "cancelled"
+
+    def power_left(self, now: datetime) -> float | None:
+        """Секунды до ночного действия. None — показывать нечего. Помехи (звонок, принятый код) отсчёт не прячут: отменить можно и при них."""
+        action = self.night_action
+        if not self._lock_shown or self.s.test_mode or self._ai_mode or self.power_cancelled:
+            return None
+        if self._power_running or action == "awake" or self._slept_at is not None:
+            return None
+        left = (self.lock_since - now).total_seconds() + self.s.sleep_after_min * 60
+        if action in ONCE_ACTIONS:
+            left = max(left, POWER_CALM_S - self._power_calm_s)
+        return max(0.0, left)
+
+    def lock_returns_in(self, now: datetime) -> float:
+        """Секунды до возврата блокировки или перерыва: ждём и конца разблокировки, и программу."""
+        opened = (self.unlock_until - now).total_seconds() if self._unlocked(now) else 0.0
+        return max(opened, self._hold_s)
+
+    # Ночное действие. Windows вызывает runtime: ядро говорит, когда, и помнит, чем кончилось.
+
+    def cancel_power(self, now: datetime) -> list[Event]:
+        """Кнопка «Отменить на эту ночь»."""
+        if self.power_left(now) is None:
+            return []
+        action = self.night_action
+        self._power_used = "cancelled"
+        self._drop_power()
+        return [Event("power_cancel", now, {"action": action})]
+
+    def power_started(self, now: datetime) -> list[Event]:
+        """Попытка истрачена ещё до вызова Windows: если программа упадёт на нём, второго выключения за ночь не будет."""
+        if not self.power_ready:
+            return []
+        action, self.power_ready = self.power_ready, ""
+        self._power_used, self._power_running, self._power_wait_s = "tried", action, POWER_WAIT_S
+        return [Event("power_request", now, {"action": action})]
+
+    def power_done(self, now: datetime) -> list[Event]:
+        """Компьютер был в гибернации и проснулся: до обычного сна снова sleep_after_min."""
+        if not self._power_running:
+            return []
+        action, self._power_running = self._power_running, ""
+        self._restart_delay(now)
+        return [Event("power_done", now, {"action": action})]
+
+    def power_failed(self, now: datetime, action: str, reason: str, code: int = 0) -> list[Event]:
+        """Действие не выполнено. Отказ сна или запрета сна повторяется на каждой попытке: за ночь записываем один."""
+        if action in ONCE_ACTIONS:
+            self._power_running = ""
+            self._restart_delay(now)
+        elif self.power_error is not None and self.power_error[0] == action:
+            return []
+        self.power_error = (action, reason, code)
+        if self._power_until is None and not self.in_night(now):
+            self._power_until = now  # о прошлой ночи узнали днём: на следующей ночной блокировке этого уже не показываем
+        return [Event("power_failed", now, {"action": action, "reason": reason, "code": code})]
+
+    def restore_power(self, used: str) -> None:
+        """После перезапуска ночью: "tried" или "cancelled" из журнала. Отмена главнее."""
+        if not self.power_cancelled:
+            self._power_used = used
+
+    def _restart_delay(self, now: datetime) -> None:
+        """Отсчёт до сна заново."""
+        if self._lock_shown:
+            self.lock_since, self._slept_at, self.sleep_due = now, None, False
+
+    def _drop_power(self) -> None:
+        """Назначенное, но ещё не начатое действие отменяется."""
+        if self.sleep_due:
+            self._slept_at = None  # сна не было: когда помеха уйдёт, он ещё нужен
+        self.power_ready, self.sleep_due = "", False
+
     def heartbeat_state(self) -> str:
+        if self._power_running:
+            return "power"  # конец программы под такой отметкой — не обход блокировки
         if self._lock_shown:
             return "night"
         if self.break_since is not None:
@@ -286,10 +412,16 @@ class Core:
         ai_active: bool = False,
         ai_names: tuple[str, ...] = (),
         present: bool | None = None,
+        program: str = "",
+        reason: str = "",
+        use_known: bool = True,
+        mic_busy: bool = False,
     ) -> list[Event]:
         """ticks_ms — GetTickCount64, wall — time.time(), idle_s — секунды без ввода, in_call — идёт звонок,
         ai_active — детектор видит ИИ, ai_names — процессы, которые он видит,
-        present — человек у экрана (True), нет (False), неизвестно (None: отсчёт идёт по времени)."""
+        present — человек у экрана (True), нет (False), неизвестно (None: отсчёт идёт по времени),
+        program и reason — программа из списка, которая сейчас используется, и почему (mic, sound, window),
+        use_known — состояние звука прочитано, mic_busy — микрофон занят любой программой."""
         ev: list[Event] = self._events
         self._events = []
         if self._setup_open:  # первая настройка не сохранена: программа ничего не показывает и не считает
@@ -302,16 +434,26 @@ class Core:
         # Перевод часов уводит из ночи: блокировка до скачка была на экране, значит это обход, даже если сейчас уже не ночь.
         was_locked = locked_night or self._night_key is not None
         dt, resumed = self._check_time(now, ticks_ms, wall, was_locked, ev)
+        self._power_calm_s = min(self._power_calm_s + dt, idle_s)
+        if resumed or any(e.kind == "clock_change" for e in ev):
+            self._power_calm_s = 0.0
+        self._follow_program(program, reason, dt, resumed)
+        if self._power_running:
+            self._power_wait_s -= dt
+            if self._power_wait_s <= 0:  # выключение остановила другая программа: блокировка возвращается
+                ev.extend(self.power_failed(now, self._power_running, "blocked"))
+        busy = in_call or self._hold_s > 0  # программа из списка откладывает перерыв так же, как звонок
         if self.break_since is not None and present:
             self._break_present_s += dt  # перерыв стоит, пока человек у экрана
         if locked_night:
             self._night_tick(now, idle_s, resumed, wall, ev)
+            self._power_tick(now, in_call or mic_busy, use_known)
         elif self._night_key is not None:
             self._end_night(now, ev)
         if self._lock_shown:
             self._rotate_emergency(wall)
-        self._warn_before_lock(now, ev)
-        if in_call and not in_night:
+        self._warn_before_lock(now, in_call, ev)
+        if busy and not in_night:
             self._call_seen = True
         elif self._call_seen:
             self._call_seen = False
@@ -320,7 +462,7 @@ class Core:
         quiet_s = idle_s  # простой: с последнего ввода, но не раньше конца звонка (звонок простоем не считаем)
         if self._call_ended is not None:
             quiet_s = min(idle_s, (now - self._call_ended).total_seconds())
-        if quiet_s >= self.s.idle_reset_min * 60 and self.break_since is None and not (in_call and not in_night):
+        if quiet_s >= self.s.idle_reset_min * 60 and self.break_since is None and not (busy and not in_night):
             # Перерыв на экране простой не закрывает: отметку «Вода выпита» ставят по возвращении.
             # Во время звонка вне ночи простой счётчик не сбрасывает, и после него отсчёт простоя идёт от конца звонка.
             if self.active_s > 0:
@@ -329,23 +471,40 @@ class Core:
         elif not in_night and idle_s < self.s.active_gap_s:
             self.active_s += dt
             self._unflushed_s += dt
-        self._schedule_break(now, in_night, in_call, ev)
-        self._warn_before_break(now, in_night, in_call, ev)
+        self._schedule_break(now, in_night, busy, ev)
+        self._warn_before_break(now, in_night, busy, ev)
         return ev
 
-    def _schedule_break(self, now: datetime, in_night: bool, in_call: bool, ev: list[Event]) -> None:
-        """Перерыв по расписанию. Пока идёт звонок, перерыв не показывается, сколько бы звонок ни шёл."""
-        if in_call and not in_night:
+    def _follow_program(self, program: str, reason: str, dt: float, resumed: bool) -> None:
+        """Программа из списка используется: блокировка и перерыв ждут, пока она не замолчит на HOLD_QUIET_S и не пройдёт предупреждение."""
+        if resumed:
+            self._hold_s = 0.0  # компьютер спал: держать блокировку больше нечему
+        self._in_use = bool(program)
+        if program:
+            self._program, self._reason = program, reason
+            self._hold_s = HOLD_QUIET_S + self.s.warn_before_lock_s
+        else:
+            self._hold_s = max(0.0, self._hold_s - dt)
+
+    def _schedule_break(self, now: datetime, in_night: bool, busy: bool, ev: list[Event]) -> None:
+        """Перерыв по расписанию. Пока идёт звонок или используется программа из списка (busy), перерыв не показывается, сколько бы это ни длилось."""
+        if busy and not in_night:
             if self.break_since is None and not self._break_due(now, in_night):
                 return  # отсрочку держим, пока перерыв не закончился, в том числе отложенный «Отложить»
             if self._postponed_since is None:
                 self._postponed_since = now
-                ev.append(Event("break_postponed", now, {"reason": "call"}))
+                held = self.held_program
+                ev.append(Event("break_postponed", now, {"reason": "program", "program": held} if held else {"reason": "call"}))
+            if self.break_since is not None:
+                self._served_s = self.s.break_min_lock_s - self.break_wait_left(now)
             self.break_since = None
             return
+        short = self._postponed_since is not None and (now - self._postponed_since).total_seconds() < SHORT_CALL_S
         self._postponed_since = None
         if self.break_since is None and self._break_due(now, in_night):
-            self.break_since = now
+            # Микрофон мигнул на несколько секунд: перерыв продолжается, а не начинается сначала. После настоящего звонка — заново.
+            self.break_since = now - timedelta(seconds=self._served_s if short else 0.0)
+            self._served_s = 0.0
             self._break_present_s = 0.0
             self.snooze_until = None
             ev.append(Event("break_shown", now))
@@ -402,6 +561,7 @@ class Core:
 
     def _night_tick(self, now: datetime, idle_s: float, resumed: bool, wall: float, ev: list[Event]) -> None:
         night = self.night(now)
+        self._follow_power_night(now, night)
         if night.report != self._night_key:
             self._night_key = night.report
             self._night_started = False
@@ -416,23 +576,30 @@ class Core:
             if self.break_since is not None:
                 ev.append(Event("break_cancelled", now, {"reason": "night"}))
             self._end_break()
-        if now >= night.report and self._report_for != night.report:
+        held = self._hold_s > 0  # окна отчёта ждут вместе с блокировкой: отметок не ставим, и они откроются после программы, если ещё не поздно
+        if not held and now >= night.report and self._report_for != night.report:
             self._report_for = night.report
             if now < night.lock:
                 self.report_open = True
                 ev.append(Event("report_shown", now))
-        if night.reminder <= now < night.lock and self._reminder_for != night.reminder:
+        if not held and night.reminder <= now < night.lock and self._reminder_for != night.reminder:
             self._reminder_for = night.reminder
             self.report_open = True
             ev.append(Event("reminder_shown", now))
-        if night.lock - timedelta(seconds=FINAL_WARNING_S) <= now < night.lock and self._final_for != night.report:
+        if not held and night.lock - timedelta(seconds=FINAL_WARNING_S) <= now < night.lock and self._final_for != night.report:
             self._final_for = night.report
             self.report_open = True  # окно отчёта снова на экране, если его закрыли
             ev.append(Event("final_warning_shown", now))
         lock_due = now >= night.lock
         if self.wait_until is not None and now >= self.wait_until:
             self._unlock(now, "emergency", self.s.unlock_min, ev)
-        visible = lock_due and not self._unlocked(now)
+        # Пока Windows выключается, экран открыт: иначе не ответить программе, которая спрашивает про несохранённую работу
+        visible = lock_due and not self._unlocked(now) and not held and self._power_running != "shutdown"
+        if lock_due and held and not self._night_held:
+            self._night_held = True
+            ev.append(Event("exception_start", now, {"program": self._program, "reason": self._reason}))
+        elif not held:
+            self._end_hold(now, ev)
         if visible and not self._lock_shown:
             self._lock_shown = True
             self.report_open = False
@@ -446,14 +613,42 @@ class Core:
         elif not visible and self._lock_shown:
             self._lock_shown = False
             self.lock_since = None
+            if held:
+                self._end_ai_mode(now, "exception", ev)
         elif visible and (resumed or self._input_after_sleep(now, idle_s)):  # экран снова включили: до сна опять sleep_after_min
-            self.lock_since = now
-            self._slept_at = None
+            self._restart_delay(now)
         self._ai_check(now, night, ev)
-        if visible and self._slept_at is None and not self.s.test_mode and self.lock_since is not None and not self._ai_mode:
-            if now - self.lock_since >= timedelta(minutes=self.s.sleep_after_min):
-                self._slept_at = now
-                self.sleep_due = True
+
+    def _follow_power_night(self, now: datetime, night: Night) -> None:
+        """Отмена и истраченная попытка живут, пока ночь не кончилась. Настройки могут сдвинуть и её начало, и утро:
+        новая ночь — только та, что началась после прежнего утра, иначе вторая попытка появилась бы той же ночью."""
+        until = self._power_until
+        if until is not None and (until <= night.report or now < until - timedelta(days=1)):  # второе — часы вернули на прежний день
+            self._power_used, self.power_error, until = "", None, None
+        self._power_until = night.morning if until is None else max(until, night.morning)
+
+    def _power_tick(self, now: datetime, mic: bool, use_known: bool) -> None:
+        """Пора ли усыпить или выключить компьютер. Действие назначается заново каждый тик: помеха, которая появилась только что, его снимает."""
+        self.power_ready = ""
+        once = self.night_action in ONCE_ACTIONS
+        waiting = not self._lock_shown or self.wait_until is not None or self._ai_mode
+        if not use_known:  # звук не прочитан: неизвестно, не идёт ли звонок в программе из списка
+            waiting = waiting or once or bool(self.s.allowed_programs)
+        if once and mic:  # сон звонку мешал и раньше, а оборвать его выключением нельзя
+            waiting = True
+        if waiting:
+            self._power_calm_s = 0.0
+            self._drop_power()
+        elif self.power_left(now) == 0:
+            if once:
+                self.power_ready = self.night_action
+            else:
+                self._slept_at, self.sleep_due = now, True
+
+    def _end_hold(self, now: datetime, ev: list[Event]) -> None:
+        if self._night_held:
+            self._night_held = False
+            ev.append(Event("exception_end", now, {"program": self._program}))
 
     def _input_after_sleep(self, now: datetime, idle_s: float) -> bool:
         """После запроса сна был ввод. Погашенный экран включает любое движение мыши, а паузы в опросе (resumed) при этом может не быть."""
@@ -474,19 +669,26 @@ class Core:
         self._unlock_method = method
         self._warned = False
         self._warning_on = False
+        self._drop_power()  # экран открыли между опросами: назначенное действие уже не к месту
 
-    def _warn_before_lock(self, now: datetime, ev: list[Event]) -> None:
-        """За warn_before_lock_s до конца разблокировки: предупреждение один раз, потом экран заблокируется."""
-        if not self._unlocked(now):
+    def _warn_before_lock(self, now: datetime, in_call: bool, ev: list[Event]) -> None:
+        """За warn_before_lock_s до конца разблокировки или ожидания программы: предупреждение один раз, потом экран заблокируется.
+        Программу учитываем, только если она правда что-то держит: ночную блокировку или перерыв, который не ждёт ещё и звонка."""
+        held = self._hold_s > 0 and (self._night_held or (self._postponed_since is not None and not in_call))
+        if self._in_use or not (self._unlocked(now) or held):
             self._warning_on = False
+            if self._in_use:
+                self._warned = False  # программа снова занята: перед блокировкой предупредим заново
             return
-        if not self._warned and self.unlock_until - now <= timedelta(seconds=self.s.warn_before_lock_s):
+        if not self._warned and self.lock_returns_in(now) <= self.s.warn_before_lock_s:
             self._warned = True
             self._warning_on = True
-            ev.append(Event("lock_warning", now, {"method": self._unlock_method}))
+            ev.append(Event("lock_warning", now, {"method": "program" if held and not self._unlocked(now) else self._unlock_method}))
 
     def _end_night(self, now: datetime, ev: list[Event]) -> None:
         self._end_ai_mode(now, "morning", ev)
+        self._end_hold(now, ev)
+        self._drop_power()
         if self._night_started:
             ev.append(Event("night_lock_end", now))
         self._night_key = None
@@ -537,15 +739,17 @@ class Core:
             self._end_ai_mode(now, "cap", ev)
 
     def _end_ai_mode(self, at: datetime, reason: str, ev: list[Event]) -> None:
-        """Режим «ИИ» закончился. После тишины или ai_cap_time сон наступает сразу, без sleep_after_min."""
+        """Режим «ИИ» закончился. После тишины или ai_cap_time сон наступает сразу, без sleep_after_min.
+        Гибернация и выключение всё равно дают минуту на отмену: спокойствие считается заново."""
         if not self._ai_mode:
             return
         self._ai_mode = False
         self._quiet = None
         ev.append(Event("ai_mode_end", at, {"reason": reason}))
-        if reason in ("quiet", "cap") and not self.s.test_mode:
-            self._slept_at = at
-            self.sleep_due = True
+        if reason in ("quiet", "cap"):
+            self.lock_since = at - timedelta(minutes=self.s.sleep_after_min)
+            self._slept_at = None
+            self._power_calm_s = 0.0
 
     def _end_break(self) -> None:
         self.active_s = 0.0
@@ -554,12 +758,29 @@ class Core:
         self.snooze_until = None
         self.break_since = None
         self._postponed_since = None
+        self._served_s = 0.0
 
     def _apply_pending(self, now: datetime, ev: list[Event]) -> None:
-        if self._pending is not None and now >= self._pending[1]:
-            self.s = self._pending[0]
-            self._pending = None
-            ev.append(Event("settings_changed", now, {"settings": settings_payload(self.s)}))
+        if self._pending is None or now < self._pending[1]:
+            return
+        new, until = self._pending
+        self._pending = None
+        night = night_for(now, new, self.start)
+        if night.report <= until <= now < night.morning:  # новое утро позже: ночь, в которую сохраняли, ещё идёт, и новое ночное действие её не касается
+            self._apply(_with(new, self.s, POWER_FIELDS), new, now, ev, True)
+        else:
+            self._apply(new, new, now, ev, True)
+
+    def _apply(self, ready: Settings, new: Settings, now: datetime, ev: list[Event], record: bool) -> None:
+        """Действуют ready, остальное из new ждёт утра. record — записать действующий набор, даже если он не изменился. Порядок событий важен: settings_changed в журнале гасит прежнее отложенное."""
+        self._pending = None
+        if record or ready != self.s:
+            self.s = ready
+            ev.append(Event("settings_changed", now, {"settings": settings_payload(ready)}))
+        if ready != new:
+            until = self._next_morning(now)
+            self._pending = (new, until)
+            ev.append(Event("settings_pending", now, {"settings": settings_payload(new), "until": until.isoformat(timespec="minutes")}))
 
     def _next_morning(self, now: datetime, morning: str | None = None) -> datetime:
         at = datetime.combine(now.date(), time()) + _clock(morning or self.s.morning_time)
@@ -614,6 +835,7 @@ class Core:
                 return "emergency_limit"
             self.emergency_used += 1
             self.wait_until = now + timedelta(minutes=self.s.emergency_wait_min)
+            self._drop_power()
             self._rotate_emergency(wall, fresh=True)
             self._events.append(Event("emergency_accepted", now))
             return ""
@@ -669,6 +891,7 @@ class Core:
         self._counted_night = None
         self.flash_used = 0
         self.emergency_used = 0
+        self._power_used, self.power_error, self._power_until = "", None, None
 
     def restore_unlock(self, start: datetime, method: str, now: datetime) -> None:
         """Разблокировка, которая ещё идёт после перезапуска, продолжается до своего конца. Окно берём из журнала, новое событие не пишем."""
@@ -693,7 +916,7 @@ class Core:
         return ev
 
     def request_settings(self, new: Settings, now: datetime) -> None:
-        """Новые настройки вступят утром, в morning_time, если не выбрано «сразу». Первая настройка при установке применяется сразу, но ночь до утра не блокируется, если не выбрано «сразу». В тестовом режиме игнорируются."""
+        """Новые настройки вступят утром, в morning_time, если не выбрано «сразу». Программы и ночное действие днём вступают сразу, а с report_time ждут утра; фон — сразу. Первая настройка при установке применяется сразу, но ночь до утра не блокируется, если не выбрано «сразу». В тестовом режиме игнорируются."""
         if self.s.test_mode:
             return
         first, self._setup_open = self._setup_open, False
@@ -707,20 +930,22 @@ class Core:
                 self._pending = None
                 self._events.append(Event("settings_pending", now, {"settings": None}))
             return
-        if first or self.s.apply_changes_now:
-            self.s = new
-            self._pending = None
-            self._events.append(Event("settings_changed", now, {"settings": settings_payload(new)}))
-            return
-        until = self._next_morning(now)
-        self._pending = (new, until)
-        self._events.append(
-            Event("settings_pending", now, {"settings": settings_payload(new), "until": until.isoformat(timespec="minutes")})
-        )
+        at_once = first or self.s.apply_changes_now
+        coming = night_for(now, new, self.start)
+        # «Сразу» может начать ночь прямо сейчас: для ночного действия это уже ночь, в свою ночь оно не вступает
+        if self.in_night(now) or (at_once and coming.report <= now < coming.morning):
+            ready = _with(new, self.s, POWER_FIELDS if first else DAY_FIELDS) if at_once else self.s
+        else:
+            ready = new if at_once else _with(self.s, new, DAY_FIELDS)
+        self._apply(_with(ready, new, ("lock_background",)), new, now, self._events, first)
 
     def restore_pending(self, new: Settings, until: datetime) -> None:
         """Отложенное изменение из журнала после перезапуска. Срок тот же, что был записан: перезапуск его не сдвигает."""
         self._pending = (new, until)
+
+    def apply_overdue(self, now: datetime) -> None:
+        """Отложенное изменение, чей срок прошёл, пока программы не было. До вопроса «ночь ли сейчас»: новое утро могло продлить ночь."""
+        self._apply_pending(now, self._events)
 
     def record_settings(self, now: datetime) -> None:
         """Записывает в журнал действующие настройки. Нужно, когда журнал о них ещё не знает: первый запуск с журналом или обновление."""

@@ -133,4 +133,10 @@ def test_warning_window_is_rebuilt_for_another_warning(root):
     assert window._countdown.cget("text") == "2"
     window.show({"title": "Второе", "text": "текст", "countdown": "3", "button": "ok"})
     assert window._countdown.cget("text") == "3"
+    second = window.win
+    window.show({"title": "Второе", "text": "другой текст", "countdown": "3", "button": "ok"})
+    assert window.win is not second  # у предупреждений про разблокировку и про программу один заголовок
+    assert window._countdown.winfo_manager() == "pack"
+    window.show({"title": "Отказ", "text": "текст", "countdown": "", "button": "ok"})
+    assert window._countdown.winfo_manager() == ""  # отсчёта нет: пустой строки в окне тоже
     window.hide()

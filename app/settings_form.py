@@ -13,9 +13,10 @@ from .config import Settings
 class Field:
     name: str  # имя поля формы; почти всегда совпадает с полем Settings
     label: str  # ключ подписи в текстах
-    kind: str  # number, int, time или bool
+    kind: str  # number, int, time, bool, choice (одно из options), programs (имена через "\n") или ack (действия через пробел)
     lo: float = 0
     hi: float = 0
+    options: tuple[tuple[str, str], ...] = ()  # значение и ключ его подписи
 
 
 def _ranged(name: str, label: str) -> Field:
@@ -29,7 +30,25 @@ def _break_length() -> Field:
     return Field("break_length_min", "settings_break_length", "number", lo // 60, hi // 60)
 
 
-SECTIONS: tuple[tuple[str, tuple[Field, ...]], ...] = (
+NIGHT_ACTION_TEXTS = {
+    "sleep": "power_sleep",
+    "hibernate": "power_hibernate",
+    "shutdown": "power_shutdown",
+    "awake": "power_awake",
+}
+BACKGROUND_TEXTS = {
+    "plain": "background_plain",
+    "ridge": "background_ridge",
+    "lake": "background_lake",
+    "yard": "background_yard",
+    "herbs": "background_herbs",
+}
+# С этими именами блокировка ждала бы почти всегда: они открыты постоянно, или под ними работают чужие окна и сама Антипереработка.
+REFUSED_PROGRAMS = frozenset({
+    "explorer.exe", "applicationframehost.exe", "msedgewebview2.exe", f"{config.APP_DIR}.exe", "python.exe", "pythonw.exe",
+})
+
+_BREAK = (
     (
         "settings_section_break",
         (
@@ -39,17 +58,27 @@ SECTIONS: tuple[tuple[str, tuple[Field, ...]], ...] = (
             Field("break_presence", "settings_presence", "bool"),
         ),
     ),
+)
+_NIGHT = (
     (
         "settings_section_night",
         (
             Field("night_time", "settings_night_time", "time"),
             Field("morning_time", "settings_morning_time", "time"),
             Field("report_before_min", "settings_report_before", "int", 1, 240),  # в файле report_time
-            _ranged("sleep_after_min", "settings_sleep_after"),
             Field("ai_mode_enabled", "settings_ai_mode", "bool"),
-            Field("apply_changes_now", "settings_apply_now", "bool"),
         ),
     ),
+    (
+        "settings_section_power",
+        (
+            Field("night_action", "settings_section_power", "choice", options=tuple(NIGHT_ACTION_TEXTS.items())),
+            Field("night_action_ack", "power_ack", "ack"),
+            _ranged("sleep_after_min", "settings_sleep_after"),
+        ),
+    ),
+)
+_UNLOCK = (
     (
         "settings_section_unlock",
         (
@@ -62,6 +91,25 @@ SECTIONS: tuple[tuple[str, tuple[Field, ...]], ...] = (
         ),
     ),
 )
+_PROGRAMS = (("settings_section_programs", (Field("allowed_programs", "settings_section_programs", "programs"),)),)
+_GENERAL = (
+    (
+        "settings_section_general",
+        (
+            Field("lock_background", "settings_background", "choice", options=tuple(BACKGROUND_TEXTS.items())),
+            Field("apply_changes_now", "settings_apply_now", "bool"),
+        ),
+    ),
+)
+# Вкладка: ключ названия и её разделы. Язык, ключ на флешке и часы — не поля Settings, их окно добавляет само.
+TABS: tuple[tuple[str, tuple[tuple[str, tuple[Field, ...]], ...]], ...] = (
+    ("settings_tab_break", _BREAK),
+    ("settings_tab_night", _NIGHT),
+    ("settings_tab_unlock", _UNLOCK),
+    ("settings_tab_programs", _PROGRAMS),
+    ("settings_tab_general", _GENERAL),
+)
+SECTIONS = tuple(section for _, sections in TABS for section in sections)
 FIELDS = {field.name: field for _, fields in SECTIONS for field in fields}
 NIGHT_FIELDS = {"night_time", "morning_time", "report_before_min"}
 
@@ -87,6 +135,10 @@ def form_values(s: Settings) -> dict:
             value = getattr(s, field.name)
         if field.kind in ("number", "int"):
             value = str(int(value)) if float(value).is_integer() else str(round(value, 2))
+        elif field.kind == "programs":
+            value = "\n".join(value)
+        elif field.kind == "ack":
+            value = " ".join(value)
         values[field.name] = value
     return values
 
@@ -100,9 +152,12 @@ def apply_form(edits: dict, current: Settings, has_key: bool = False) -> Setting
     if NIGHT_FIELDS & parsed.keys():
         parsed.update(_night_schedule(current, parsed))
         parsed.pop("report_before_min", None)
+    action = parsed.get("night_action", "sleep")
+    if action in config.ACK_ACTIONS and action not in parsed.get("night_action_ack", current.night_action_ack):
+        raise FormError("settings_error_ack", field=FIELDS["night_action"].label)
     try:
         new = config.validate(replace(current, **parsed))
-    except config.ConfigError as exc:  # пределы полей уже проверены: остаётся только порядок времени
+    except config.ConfigError as exc:  # сами поля уже проверены: остаётся только порядок времени
         raise FormError("settings_error_order") from exc
     if not config.night_exit(new, has_key):
         raise FormError("settings_error_no_exit")
@@ -120,6 +175,16 @@ def _parse(field: Field, value):
         if not match or int(match[1]) > 23 or int(match[2]) > 59:
             raise FormError("settings_error_time", field=field.label)
         return f"{int(match[1]):02d}:{match[2]}"
+    if field.kind == "choice":
+        if text not in dict(field.options):  # окно предлагает только options: это ошибка в коде, а не в вводе
+            raise ValueError(f"{field.name}: нет варианта {text!r}")
+        return text
+    if field.kind == "programs":
+        return _programs(field, text)
+    if field.kind == "ack":
+        return tuple(action for action in config.ACK_ACTIONS if action in text.split())
+    if field.kind not in ("number", "int"):
+        raise ValueError(f"{field.name}: неизвестный вид поля {field.kind!r}")
     try:
         number = int(text) if field.kind == "int" else float(text.replace(",", "."))
     except ValueError:
@@ -128,6 +193,26 @@ def _parse(field: Field, value):
         key = "settings_error_integer" if field.kind == "int" else "settings_error_number"
         raise FormError(key, field=field.label, lo=field.lo, hi=field.hi)
     return int(number) if float(number).is_integer() else number
+
+
+def _programs(field: Field, text: str) -> tuple[str, ...]:
+    names = []
+    for line in text.split("\n"):
+        name = line.strip()
+        if not name:
+            continue
+        if not name.lower().endswith(".exe"):
+            name += ".exe"
+        try:
+            config._check_programs([name])
+        except config.ConfigError as exc:
+            raise FormError("settings_error_program", field=field.label, name=name) from exc
+        if name.lower() in REFUSED_PROGRAMS or name.lower() == ".exe":
+            raise FormError("settings_error_program", field=field.label, name=name)
+        names.append(name)
+    if len({name.lower() for name in names}) > config.PROGRAMS_MAX:
+        raise FormError("settings_programs_full", field=field.label, max=config.PROGRAMS_MAX)
+    return config._check_programs(names)
 
 
 def _night_schedule(current: Settings, parsed: dict) -> dict:

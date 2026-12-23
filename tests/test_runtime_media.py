@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import runtime, winapi
-from app.config import Settings
+from app.config import Config, Settings
 from app.core import Core
 from app.runtime import Runtime
 from app.presence import Presence
@@ -60,6 +60,7 @@ def runtime_with(core, journal):
     rt = Runtime.__new__(Runtime)
     rt.root = Quiet()
     rt.core = core
+    rt.cfg = Config()
     rt.storage = journal
     rt.lock = Quiet()
     rt.report = Quiet()
@@ -84,7 +85,6 @@ def screen(break_visible=False, lock_visible=False):
 
 def test_break_lock_pauses_media_once(monkeypatch):
     pauses = []
-    monkeypatch.setattr(winapi, "call_in_progress", lambda **kwargs: False)
     monkeypatch.setattr(winapi, "pause_media", lambda: pauses.append(NOW) or 2)
     journal = Journal()
     rt = runtime_with(screen(break_visible=True), journal)
@@ -98,10 +98,10 @@ def test_break_lock_pauses_media_once(monkeypatch):
 
 def test_call_skips_media_pause(monkeypatch):
     pauses = []
-    monkeypatch.setattr(winapi, "call_in_progress", lambda **kwargs: True)
     monkeypatch.setattr(winapi, "pause_media", lambda: pauses.append(NOW))
     journal = Journal()
     rt = runtime_with(screen(lock_visible=True), journal)
+    rt._in_call = True  # так решил опрос этого шага
 
     rt._sync_ui(NOW)
 
@@ -111,7 +111,6 @@ def test_call_skips_media_pause(monkeypatch):
 
 def test_each_new_lock_pauses_again(monkeypatch):
     pauses = []
-    monkeypatch.setattr(winapi, "call_in_progress", lambda **kwargs: False)
     monkeypatch.setattr(winapi, "pause_media", lambda: pauses.append(NOW) or 0)
     core = screen(break_visible=True)
     rt = runtime_with(core, Journal())
@@ -168,18 +167,22 @@ def test_call_check_looks_at_our_own_camera_only_when_it_is_off(monkeypatch, cam
 
 
 @pytest.mark.parametrize(("camera_on", "webcam"), [(True, False), (False, True)])
-def test_media_pause_ignores_our_own_camera(monkeypatch, camera_on, webcam):
-    """Перерыв с камерой сменился ночной блокировкой в том же шаге: камера перерыва ещё включена и звонком не считается."""
+def test_media_pause_uses_the_answer_of_this_step(monkeypatch, camera_on, webcam):
+    """Перерыв с камерой сменился ночной блокировкой в том же шаге: камера перерыва ещё включена и звонком не считается.
+    Пауза берёт ответ опроса, второй раз Windows не спрашивает: иначе ядро и пауза могли бы решить по-разному."""
     asked = []
     monkeypatch.setattr(winapi, "call_in_progress", lambda **kwargs: asked.append(kwargs) or False)
     monkeypatch.setattr(winapi, "pause_media", lambda: 1)
-    rt = runtime_with(screen(lock_visible=True), Journal())
+    journal = Journal()
+    rt = runtime_with(screen(lock_visible=True), journal)
     rt._lock_kind = "break"
     rt.presence = SimpleNamespace(active=camera_on, start=lambda: None, stop=lambda: None)
 
+    rt._poll_use(0.0)
     rt._sync_ui(NOW)
 
     assert asked == [{"webcam": webcam}]
+    assert journal.pairs() == [("media_pause", {"paused": 1})]
 
 
 def test_tray_stats_is_skipped_while_the_night_lock_is_shown():

@@ -6,10 +6,12 @@ None не блокирует отсчёт: при неизвестном при�
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from collections.abc import Callable
 
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # до cv2: numpy резервирует память под каждый поток OpenBLAS, а он здесь не нужен
 try:
     import cv2
 except (ImportError, OSError):  # OpenCV не загрузился: приложение запускается без камеры, присутствие неизвестно

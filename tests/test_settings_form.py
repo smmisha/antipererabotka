@@ -4,13 +4,14 @@ from dataclasses import replace
 
 import pytest
 
-from app.config import ConfigError, Settings, settings_from_payload
-from app.settings_form import FIELDS, SECTIONS, FormError, apply_form, form_values
+from app.config import ACK_ACTIONS, BACKGROUNDS, NIGHT_ACTIONS, ConfigError, Settings, settings_from_payload
+from app.settings_form import FIELDS, SECTIONS, TABS, Field, FormError, _parse, apply_form, form_values
 from app.texts import RU
 
 
 def test_every_field_and_error_has_a_text():
-    keys = [title for title, _ in SECTIONS] + [field.label for field in FIELDS.values()]
+    keys = [title for title, _ in TABS] + [title for title, _ in SECTIONS] + [field.label for field in FIELDS.values()]
+    keys += [key for field in FIELDS.values() for _, key in field.options] + ["settings_error_ack", "settings_error_program", "settings_programs_full"]
     keys += ["settings_error_time", "settings_error_number", "settings_error_integer", "settings_error_order", "settings_error_no_exit", "settings_error_one_click"]
     assert [key for key in keys if key not in RU] == []
 
@@ -24,8 +25,10 @@ def test_defaults_shown_in_the_window():
         "night_time": "02:00",
         "morning_time": "08:00",
         "report_before_min": "15",
-        "sleep_after_min": "10",
         "ai_mode_enabled": True,
+        "night_action": "sleep",
+        "night_action_ack": "",
+        "sleep_after_min": "10",
         "apply_changes_now": False,
         "emergency_unlocks_per_night": "3",
         "emergency_wait_min": "1",
@@ -33,7 +36,92 @@ def test_defaults_shown_in_the_window():
         "flash_unlocks_per_night": "7",
         "usb_unlock_min": "30",
         "usb_one_click": False,
+        "allowed_programs": "",
+        "lock_background": "plain",
     }
+
+
+def test_tabs_hold_every_field_once():
+    assert [title for title, _ in TABS] == [f"settings_tab_{name}" for name in ("break", "night", "unlock", "programs", "general")]
+    names = {title: [field.name for _, fields in sections for field in fields] for title, sections in TABS}
+    assert sorted(name for tab in names.values() for name in tab) == sorted(FIELDS)
+    assert {"night_action", "night_action_ack", "sleep_after_min"} <= set(names["settings_tab_night"])
+    assert names["settings_tab_programs"] == ["allowed_programs"]
+    assert set(names["settings_tab_general"]) == {"lock_background", "apply_changes_now"}
+
+
+def test_choices_offer_exactly_the_allowed_values():
+    assert tuple(value for value, _ in FIELDS["night_action"].options) == NIGHT_ACTIONS
+    assert tuple(value for value, _ in FIELDS["lock_background"].options) == BACKGROUNDS
+
+
+def test_new_fields_go_to_the_window_and_back():
+    s = replace(Settings(), allowed_programs=("Zoom.exe", "Teams.exe"), night_action="awake", night_action_ack=("shutdown", "awake"), lock_background="yard")
+    names = ("allowed_programs", "night_action", "night_action_ack", "lock_background")
+    shown = {name: form_values(s)[name] for name in names}
+    assert shown == {"allowed_programs": "Zoom.exe\nTeams.exe", "night_action": "awake", "night_action_ack": "shutdown awake", "lock_background": "yard"}
+    assert apply_form(shown, Settings()) == s
+
+
+def test_programs_are_completed_and_merged():
+    new = apply_form({"allowed_programs": " Zoom \n\nzoom.EXE\nTeams.exe\n"}, Settings())
+    assert new.allowed_programs == ("Zoom.exe", "Teams.exe")
+    assert apply_form({"allowed_programs": ""}, new).allowed_programs == ()
+
+
+def test_five_programs_fit_and_the_sixth_does_not():
+    five = [f"p{n}.exe" for n in range(5)]
+    assert apply_form({"allowed_programs": "\n".join(five + ["P0.exe"])}, Settings()).allowed_programs == tuple(five)
+    with pytest.raises(FormError) as caught:
+        apply_form({"allowed_programs": "\n".join(five + ["p5.exe"])}, Settings())
+    assert (caught.value.key, caught.value.params["max"]) == ("settings_programs_full", 5)
+
+
+@pytest.mark.parametrize(
+    "typed, name",
+    [
+        ("Explorer.exe", "Explorer.exe"),
+        ("explorer", "explorer.exe"),
+        ("ApplicationFrameHost.exe", "ApplicationFrameHost.exe"),
+        ("msedgewebview2.exe", "msedgewebview2.exe"),
+        ("Antipererabotka.exe", "Antipererabotka.exe"),
+        ("python.exe", "python.exe"),
+        ("pythonw", "pythonw.exe"),
+        ("C:\\Zoom\\Zoom.exe", "C:\\Zoom\\Zoom.exe"),
+        (".exe", ".exe"),
+        ("x" * 61, "x" * 61 + ".exe"),
+    ],
+)
+def test_programs_that_cannot_be_listed_are_named(typed, name):
+    with pytest.raises(FormError) as caught:
+        apply_form({"allowed_programs": f"Zoom.exe\n{typed}"}, Settings())
+    assert (caught.value.key, caught.value.params["name"]) == ("settings_error_program", name)
+
+
+@pytest.mark.parametrize("action", ACK_ACTIONS)
+def test_risky_action_needs_its_own_acknowledgement(action):
+    others = " ".join(a for a in ACK_ACTIONS if a != action)
+    for edits in ({"night_action": action}, {"night_action": action, "night_action_ack": others}):
+        with pytest.raises(FormError) as caught:
+            apply_form(edits, Settings())
+        assert caught.value.key == "settings_error_ack"
+    new = apply_form({"night_action": action, "night_action_ack": action}, Settings())
+    assert (new.night_action, new.night_action_ack) == (action, (action,))
+    again = apply_form({"night_action": "sleep"}, new)
+    assert apply_form({"night_action": action}, again) == new  # один раз согласился: больше не спрашиваем
+
+
+def test_other_edits_do_not_ask_for_the_acknowledgement():
+    """Действие вписали в файл руками: ядро берёт обычный сон, а остальные настройки сохраняются."""
+    s = replace(Settings(), night_action="shutdown")
+    assert apply_form({"snooze_min": "12"}, s).snooze_min == 12
+
+
+def test_unknown_choice_or_kind_is_a_programming_error_and_not_a_number():
+    for field, value in ((FIELDS["night_action"], "5"), (Field("x", "settings_background", "colour", 0, 10), "5")):
+        with pytest.raises(ValueError) as caught:
+            _parse(field, value)
+        assert not isinstance(caught.value, FormError)
 
 
 def test_untouched_values_stay_exact():

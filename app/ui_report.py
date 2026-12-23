@@ -162,10 +162,10 @@ class WarningWindow:
         self.on_close = on_close
         self.win: tk.Toplevel | None = None
         self._countdown: tk.Label | None = None
-        self._title: str | None = None
+        self._shown: tuple[str, str] | None = None  # заголовок и текст открытого окна
 
     def show(self, view: dict) -> None:
-        if self.win is not None and self._title != view["title"]:  # другое предупреждение: окно строим заново
+        if self.win is not None and self._shown != (view["title"], view["text"]):  # другое предупреждение: окно строим заново
             self.hide()
         if self.win is None:
             self._build(view)
@@ -178,7 +178,7 @@ class WarningWindow:
             self._countdown = None
 
     def _build(self, view: dict) -> None:
-        self._title = view["title"]
+        self._shown = view["title"], view["text"]
         win = tk.Toplevel(self.root)
         win.title(view["title"])
         win.configure(bg=BG)
@@ -192,7 +192,8 @@ class WarningWindow:
         _text(body, view["text"], TEXT_FONT, FG).pack(anchor="w", pady=(6, 14))
         _rule(body).pack(fill="x", pady=(0, 14))
         self._countdown = _text(body, "", TEXT_FONT, WARN)
-        self._countdown.pack(anchor="w")
+        if view["countdown"]:  # у сообщения об отказе отсчёта нет: пустую строку не оставляем
+            self._countdown.pack(anchor="w")
         _action(body, view["button"], self.on_close).pack(pady=(18, 0))
         self.win = win
 

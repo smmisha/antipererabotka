@@ -12,9 +12,10 @@ import tkinter as tk
 import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from . import ai_watch, config, presence, report, settings_form, usbkey, winapi
-from .config import Config, Settings
+from . import ai_watch, config, presence, programs, report, settings_form, usbkey, winapi
+from .config import ACK_ACTIONS, ONCE_ACTIONS, Config, Settings
 from .core import Core, Event, bypass_event, clock_events, flash_code as make_flash_code, flash_window, key_matches, restored_active, same_boot, usb_key_allowed
 from .failsafe import ErrorThrottle, FailCounter, append_error_log
 from .storage import Storage
@@ -22,6 +23,9 @@ from .tray import Tray
 from .ui_lock import LockScreen
 from .ui_report import ReportWindow, WarningWindow
 from .ui_settings import SettingsWindow
+
+if TYPE_CHECKING:
+    from PIL import Image
 
 TICK_MS = 1000
 JOURNAL_BACKLOG = 1000  # событий, которых журнал пока не принял, помним не больше стольких
@@ -36,6 +40,23 @@ NIGHT_MESSAGES = {
     "usb_off": "night_usb_off",
     "emergency_off": "night_emergency_off",
 }
+CALL_HOLD_S = 15.0  # звонок ещё идёт столько после последнего признака: связь рвётся, гарнитуру меняют
+HIBERNATE_GAP_S = 10.0  # опроса не было дольше: гибернация состоялась и компьютер проснулся
+POWER_LEFT = {"sleep": "power_left_sleep", "hibernate": "power_left_hibernate", "shutdown": "power_left_shutdown"}
+POWER_FAILED = {
+    "sleep": "power_failed_sleep",
+    "hibernate": "power_failed_hibernate",
+    "shutdown": "power_failed_shutdown",
+    "awake": "power_failed_awake",
+}
+POWER_REASONS = {
+    "error": "power_reason_error",
+    "blocked": "power_reason_blocked",
+    "same_boot": "power_reason_same_boot",
+    "no_resume": "power_reason_no_resume",
+    "journal": "power_reason_journal",
+}
+PREVIEW_SCALE, PREVIEW_ZONE = 1.25, (961, 504)  # фон в настройках: место под текст, как у перерыва на экране 1920x1200
 
 
 def _num(value: float) -> str:
@@ -59,10 +80,32 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+def _failure(data: object) -> tuple[str, str, int] | None:
+    """Отказ ночного действия из данных power_failed. None — запись испорчена: показывать нечего, запуск не падает."""
+    if not isinstance(data, dict):
+        return None
+    action, reason, code = data.get("action"), data.get("reason"), data.get("code")
+    if not isinstance(action, str) or action not in POWER_FAILED or not isinstance(reason, str) or reason not in POWER_REASONS:
+        return None
+    return action, reason, code if type(code) is int else 0
+
+
 class Runtime:
     # Значения по умолчанию на уровне класса: объект, собранный без __init__ (тесты), тоже работает
     _unlogged: tuple[Event, ...] | list[Event] = ()  # события, которых журнал пока не принял: пишем на следующем шаге
     _guard_reported = False  # сообщение о неустановленном хуке клавиатуры уже записано
+    _ack_reported = False  # строка о ночном действии без согласия уже записана
+    _audio: programs.AudioWatch | None = None
+    _use_watch: programs.UseWatch | None = None
+    _call_until = 0.0  # до этого момента (time.monotonic) звонок считается идущим
+    _caller = ""  # кто записывает звук: имя для подсказки у значка, пусто — не узнать
+    _in_call = False  # итог последнего опроса: по нему же решают, ставить ли медиа на паузу
+    _mic_busy = False
+    _use_known = True
+    _poll_mark: tuple[float, float] | None = None  # тики и часы прошлого опроса, в секундах
+    _sleep_code = 0  # код Windows последнего отказа обычного сна
+    _notice: tuple[str, str, int] | None = None  # отказ ночного действия, о котором ещё не сказали вне блокировки
+    _notice_shown = False  # в окне предупреждения сейчас он, а не «Скоро блокировка»
 
     def __init__(
         self,
@@ -94,11 +137,20 @@ class Runtime:
             on_snooze=self.snooze,
             on_code=self.emergency,
             on_key=self.key_unlock,
+            on_cancel=self.cancel_power,
             on_test_exit=self.test_exit if test else None,
         )
         self.report = ReportWindow(root, on_close=self.report_closed, on_ai=self.ai_request)
         self.warn = WarningWindow(root, on_close=self.warning_closed)
-        self.settings_ui = SettingsWindow(root, view=self._settings_view, on_save=self.save_settings, on_key=self.make_key)
+        self.settings_ui = SettingsWindow(
+            root,
+            view=self._settings_view,
+            on_save=self.save_settings,
+            on_key=self.make_key,
+            on_programs=self._running_programs,
+            on_preview=self._preview,
+        )
+        self._audio = programs.AudioWatch()
         self.presence = presence.Presence()
         self.tray = Tray(
             title=cfg.texts["app_name"],
@@ -128,6 +180,8 @@ class Runtime:
         self._zone: str | None = None  # часовой пояс, по которому сейчас идёт расписание
 
     def start(self) -> None:
+        if self._audio is not None:
+            self._audio.start()
         self._zone = self._start_zone()  # раньше часов: фиксация пояса меняет местное время
         now = datetime.now()
         s = self.settings
@@ -162,11 +216,13 @@ class Runtime:
             self.storage.log([Event("first_run", now)])
         self.core = self._core_for_start(now, setup_open=self._setup_state())
         events += self.core.take_events()  # отложенное изменение и запись действующих настроек пишем вместе с остальным
+        request = self._power_request(now)
+        events += self._resolve_power(now, self._new_boot())
         if last is not None:
             beat_at, state, active_s = last
             rebooted, clock = self._restart_clock(now, beat_at, self.storage.last_clock())
             bypass = bypass_event(now, state, self.storage.ended_since(beat_at), rebooted)
-            if bypass is not None:
+            if bypass is not None and (request is None or request[0] < beat_at):  # после команды выключения конец программы ожидаем
                 events.append(bypass)
             events += clock
             self.core.restore_active(restored_active(active_s, beat_at, now, self.core.s.idle_reset_min))
@@ -176,10 +232,13 @@ class Runtime:
         if bad_time:  # такие строки чтение пропускает молча: число пишем один раз за запуск
             self._log_error_text(f"Журнал: строк со временем, записанным не текстом, пропущено: {bad_time}")
         self.storage.log(events)
+        self._notice = self._open_notice(now)
         if any(ev.kind == "clock_change" for ev in events):  # перевод часов уже записан: новая метка сразу, иначе падение до первого heartbeat даст тот же сдвиг второй раз
             self.storage.beat(now, self.core.heartbeat_state(), self.core.active_s, time.time(), winapi.tick_ms(), winapi.boot_marker())
         self.roots = self._roots()
         self.tray.start()
+        if self._audio is not None:
+            self._audio.wait_first()  # без первого образца блокировка появилась бы посреди звонка в программе из списка
         self.root.after(TICK_MS, self._loop)
 
     def _rebooted_since(self, beat_at: datetime) -> bool:
@@ -206,6 +265,75 @@ class Runtime:
         locked = self.core.night_locked(beat_at) or self.core.night_locked(real_now) or self.core.night_locked(now)  # точный момент перевода неизвестен: окно ночи в момент heartbeat, по настоящему времени и по показанному, как в Core.tick
         return False, clock_events(now, shift, locked)
 
+    def _new_boot(self) -> bool:
+        """Windows загрузилась заново после последнего heartbeat. Метку не прочитать — считаем, что запуск тот же."""
+        saved = self.storage.last_clock()
+        boot = winapi.boot_marker() if saved is not None else None
+        return boot is not None and not same_boot(saved[1], saved[2], winapi.tick_ms(), boot)
+
+    def _power_request(self, now: datetime) -> tuple[datetime, str] | None:
+        """Последняя команда гибернации или выключения за сутки, о конце которой журнал не знает."""
+        found = None
+        for at, kind, data in self.storage.events_since(("power_request", "power_done", "power_failed"), now - timedelta(days=1)):
+            action = data.get("action") if isinstance(data, dict) else None
+            if kind == "power_request":
+                found = (at, action) if action in ONCE_ACTIONS else None
+            elif action in ONCE_ACTIONS:  # отказ сна или запрета сна команду не закрывает
+                found = None
+        return found
+
+    def _resolve_power(self, now: datetime, rebooted: bool) -> list[Event]:
+        """Чем кончилась команда, после которой программа не дожила до ответа. rebooted — Windows с тех пор загрузилась заново."""
+        request = self._power_request(now)
+        if request is None:
+            return []
+        at, action = request
+        if rebooted and action == "shutdown":
+            return [Event("power_done", now, {"action": action})]
+        reason = "no_resume" if rebooted else "same_boot"
+        if self.core.in_night(now) and at >= self._power_since(now):
+            return self.core.power_failed(now, action, reason)
+        return [Event("power_failed", now, {"action": action, "reason": reason, "code": 0})]  # ночь прошла: на экране новой ночи этого отказа нет
+
+    def _power_since(self, now: datetime) -> datetime:
+        """С какого времени журнал относится к этой ночи. С прошлого утра, а не с отчёта: время отчёта могли сдвинуть посреди ночи."""
+        return self.core.night(now).morning - timedelta(days=1)
+
+    def _open_notice(self, now: datetime) -> tuple[str, str, int] | None:
+        """Отказ за сутки, окно о котором ещё не закрывали."""
+        notice = None
+        for _, kind, data in self.storage.events_since(("power_failed", "power_notice_closed"), now - timedelta(days=1), keep_damaged=("power_notice_closed",)):
+            notice = _failure(data) if kind == "power_failed" else None
+        return notice
+
+    def _restore_power(self, now: datetime) -> None:
+        """Отмена, истраченная попытка и отказ этой ночи. Режим «ИИ» без конца в журнале — тоже попытка: он пропал вместе
+        с программой, а работу ИИ обрывать нельзя. Так же с галочкой до блокировки и с режимом, который прервала разблокировка
+        или программа из списка: без перезапуска он вернулся бы."""
+        kinds = ("power_request", "power_cancel", "power_failed", "ai_mode_requested", "ai_mode_start", "ai_mode_end")
+        rows = self.storage.events_since(kinds, self._power_since(now), self.storage.zone_change_id(), keep_damaged=kinds[:2])
+        ai_lost = False
+        failure = None
+        for _, kind, data in rows:
+            if kind == "power_request":
+                self.core.restore_power("tried")
+            elif kind == "power_cancel":
+                self.core.restore_power("cancelled")
+            elif kind == "power_failed":
+                failure = _failure(data) or failure
+            else:
+                data = data if isinstance(data, dict) else {}
+                if kind == "ai_mode_start":
+                    ai_lost = True
+                elif kind == "ai_mode_requested":
+                    ai_lost = data.get("on") is True
+                elif data.get("reason") not in ("unlock", "exception"):
+                    ai_lost = False
+        if ai_lost:
+            self.core.restore_power("tried")
+        if self.core.power_error is None:  # отказ, найденный при этом запуске, новее
+            self.core.power_error = failure
+
     def _restore_night(self, now: datetime) -> None:
         """Попытки ночи и идущая разблокировка берём из журнала: перезапуск не должен давать новые попытки или отменять открытый экран.
         Попытки считаем после последней читаемой смены пояса, как и раньше. Окно разблокировки и ожидание кода — после любой смены пояса:
@@ -218,6 +346,7 @@ class Runtime:
         self.core.restore_night(night.report, flash, emergency, accepted_at)
         if last_unlock is not None and accepted_at is None:  # код после разблокировки не принимали: её окно могло ещё идти
             self.core.restore_unlock(last_unlock[0], last_unlock[1], now)
+        self._restore_power(now)
 
     def _night_journal(self, since: datetime, after_id: int) -> tuple[int, int, datetime | None, tuple[datetime, str] | None]:
         """Из журнала после after_id: (разблокировок флешкой, попыток резервным кодом, время принятого кода без разблокировки, последняя разблокировка).
@@ -250,18 +379,19 @@ class Runtime:
             fn(*args)
             return True
         except sqlite3.Error:
-            text = traceback.format_exc()
-            write, repeats = self._throttle.should_write(text, time.monotonic())
-            if write:
-                suffix = f"\n(повторов за минуту: {repeats})" if repeats else ""
-                self._log_error_text(text + suffix)
+            self._record_error()
             return False
 
-    def _write_journal(self, events: list[Event]) -> None:
-        """События журнала. Если база их не приняла (занята дольше таймаута), они ждут следующего шага и не теряются."""
+    def _write_journal(self, events: list[Event]) -> bool:
+        """События журнала. Если база их не приняла (занята дольше таймаута), они ждут следующего шага и не теряются. True — записано всё."""
+        for ev in events:
+            if ev.kind == "power_failed":
+                self._notice = _failure(ev.payload)
         self._unlogged = [*self._unlogged, *events][-JOURNAL_BACKLOG:]
-        if self._db_call(self.storage.log, self._unlogged):
-            self._unlogged = []
+        if not self._db_call(self.storage.log, self._unlogged):
+            return False
+        self._unlogged = []
+        return True
 
     def shutdown(self) -> None:
         now = datetime.now()
@@ -273,6 +403,8 @@ class Runtime:
         winapi.keep_awake(False)
         self.guard.stop()
         self.tray.stop()
+        if self._audio is not None:
+            self._audio.stop()
 
     # Цикл
 
@@ -308,19 +440,29 @@ class Runtime:
         self._reload_config(now)
         self._process_actions(now)
         ai_active, ai_names = self._poll_ai(now)
-        # Своя камера на экране перерыва — не звонок: иначе перерыв сам себя спрячет. Поэтому при работающей камере звонок ищем только по микрофону.
-        in_call = winapi.call_in_progress(webcam=not self.presence.active)
-        events = self.core.tick(
+        idle_s = winapi.idle_seconds()
+        gap = self._poll_gap()
+        if gap > programs.STALE_S and self._audio is not None:
+            self._audio.wait_fresh()  # после сна образец старый: без нового блокировка мигнула бы поверх программы из списка
+        use, in_call, mic_busy = self._poll_use(idle_s)
+        events = self.core.power_done(now) if self.core.power_running == "hibernate" and gap > HIBERNATE_GAP_S else []
+        events += self.core.tick(
             now,
-            winapi.idle_seconds(),
+            idle_s,
             winapi.tick_ms(),
             time.time(),
             in_call=in_call,
             ai_active=ai_active,
             ai_names=ai_names,
             present=self.presence.present,
+            program=use.program,
+            reason=use.reason,
+            use_known=use.known,
+            mic_busy=mic_busy,
         )
-        self._keep_awake()  # до сна: после конца режима Windows должна снова уметь уснуть
+        if self._keep_awake() is False and self.core.stay_awake:  # до сна: после конца режима Windows должна снова уметь уснуть
+            events += self.core.power_failed(now, "awake", "error", winapi.last_error())
+        self._report_missing_ack()
         if self.core.lock_visible:  # съёмные диски и файл ключа ищем только на экране ночной блокировки
             self._update_flash(self._roots())
         else:
@@ -329,10 +471,63 @@ class Runtime:
         self._write_journal(events)  # раньше запись журнала стояла перед _sync_ui: сбой базы прятал блокировку
         if any(ev.kind == "clock_change" for ev in events):
             self._beat_at = 0.0  # перевод часов уже записан: heartbeat переписываем сразу, иначе перезапуск найдёт тот же сдвиг по старой строке
-        if self.core.take_sleep():
-            self._sleep(now)
         self._sync_ui(now)
         self._persist(now)
+        self._power(now)  # последним: компьютер усыпляем и выключаем, только если блокировка уже на экране, а журнал записан
+
+    def _poll_gap(self) -> float:
+        """Сколько секунд прошло с прошлого опроса, по тикам или по часам: что больше."""
+        mark = (winapi.tick_ms() / 1000, time.time())
+        last, self._poll_mark = self._poll_mark, mark
+        return 0.0 if last is None else max(mark[0] - last[0], mark[1] - last[1])
+
+    def _report_missing_ack(self) -> None:
+        """Действие вписали в config.json без согласия с последствиями: вместо него обычный сон. Пишем об этом один раз за запуск."""
+        s = self.core.s
+        if self._ack_reported or s.night_action not in ACK_ACTIONS or s.night_action in s.night_action_ack:
+            return
+        self._ack_reported = True
+        self._log_error_text(f"Ночное действие {s.night_action} не подтверждено (night_action_ack): вместо него обычный сон. Подтвердить можно в окне настроек.")
+
+    # Ночное действие с компьютером
+
+    def _power(self, now: datetime) -> None:
+        """Сон, гибернация или выключение, если ядро их назначило и ночная блокировка правда на экране."""
+        core = self.core
+        if not (core.sleep_due or core.power_ready) or self.lock.mode != "night":
+            return
+        if core.take_sleep():
+            if not self._sleep(now):
+                self._write_journal(core.power_failed(now, "sleep", "error", self._sleep_code))
+            return
+        action = core.power_ready
+        events = core.power_started(now)
+        if not events:  # отменили после опроса
+            return
+        # Без записи на диске следующий запуск не узнал бы о попытке, и компьютер выключался бы снова и снова.
+        if not self._write_journal(events) or not self.storage.durable:
+            self._write_journal(core.power_failed(now, action, "journal"))
+            return
+        if action == "shutdown":  # другие программы спросят про несохранённую работу: им нужны экран и клавиатура
+            self.lock.hide()
+            self.guard.stop()
+            self.root.update_idletasks()
+        self._beat(now)
+        code = self._call_power(action)
+        if code:
+            self._write_journal(core.power_failed(now, action, "error", code))
+
+    def _call_power(self, action: str) -> int:
+        """0 — Windows приняла команду, но это ещё не значит, что она выполнена."""
+        try:
+            return winapi.hibernate() if action == "hibernate" else winapi.shut_down()
+        except Exception:
+            self._record_error()
+            return winapi.ERROR_GEN_FAILURE
+
+    def cancel_power(self) -> None:
+        """Кнопка «Отменить на эту ночь»."""
+        self._write_journal(self.core.cancel_power(datetime.now()))
 
     def _start_zone(self) -> str:
         """Пояс, по которому пойдёт расписание. Журнал помнит пояс прошлого запуска. Если пояс сменили, пока программы не было:
@@ -393,9 +588,9 @@ class Runtime:
         if offset is not None and offset != held:
             winapi.hold_time_zone(offset)
 
-    def _keep_awake(self) -> None:
-        """В режиме «ИИ» Windows сама не засыпает. Экран гасить можно: это не запрещено."""
-        winapi.keep_awake(self.core.ai_mode)
+    def _keep_awake(self) -> bool:
+        """В режиме «ИИ» и при «Не выключать» Windows сама не засыпает. Экран гасить можно: это не запрещено. False — Windows отказала."""
+        return winapi.keep_awake(self.core.ai_mode or self.core.stay_awake) is not False
 
     def _sync_ui(self, now: datetime) -> None:
         core = self.core
@@ -418,20 +613,51 @@ class Runtime:
                 self._guard_reported = False
         elif not wanted and self.guard.active:
             self.guard.stop()
+        if kind is not None:
+            self._paint()
         if core.report_open:
             self._show_report(now)
         else:
             self.report.hide()
             self._report_data = None
+        notice = False
         if core.warning_visible or core.break_warning_visible:
             self.warn.show(self._warning_view(now))
+        elif self._notice is not None and kind is None and not core.held_program and not core.power_running:
+            notice = self._show_notice()
         else:
             self.warn.hide()
+        self._notice_shown = notice
         self.tray.set_title(self._tray_title(now))
         if appeared:
             self._pause_media(now)  # блокировка уже на экране и с перехватом клавиш: теперь музыка и видео
         self._sync_presence(kind)
         self._sync_settings(kind, now)
+
+    def _paint(self) -> None:
+        """Фон под виджетами. Сначала на экране ровная блокировка, рисунок — после. Ошибка рисования её не снимает."""
+        try:
+            self.root.update_idletasks()
+            self.lock.paint(self.cfg.settings.lock_background)  # из файла, а не из ядра: фон меняется сразу и виден в --test
+        except Exception:
+            self._record_error()
+
+    def _show_notice(self) -> bool:
+        """Окно об отказе ночного действия: без отсчёта, пока не закроют. Ошибка окна не копится в аварийный режим, как в _show_report."""
+        t = self.cfg.texts
+        try:
+            self.warn.show({
+                "title": t["power_notice_title"],
+                "text": self._failure_text(self._notice),
+                "countdown": "",
+                "button": t["warn_button"],
+            })
+            return True
+        except Exception:
+            self._record_error()
+            self._notice = None
+            self.warn.hide()
+            return False
 
     def _show_report(self, now: datetime) -> None:
         """Ошибка статистики (например, испорченная строка журнала) не должна копиться в аварийный режим и снимать блокировку:
@@ -469,11 +695,13 @@ class Runtime:
             self._flush_at = mono + FLUSH_S
             if self._db_call(self.storage.add_active, now, self._unflushed):
                 self._unflushed = 0.0  # не записалось — останется до следующей удачной записи
-        state = self.core.heartbeat_state()
-        if state != self._beat_state or mono >= self._beat_at:
-            self._beat_state = state
-            self._beat_at = mono + BEAT_S
-            self._db_call(self.storage.beat, now, state, self.core.active_s, time.time(), winapi.tick_ms(), winapi.boot_marker())
+        if self.core.heartbeat_state() != self._beat_state or mono >= self._beat_at:
+            self._beat(now)
+
+    def _beat(self, now: datetime) -> None:
+        self._beat_state = self.core.heartbeat_state()
+        self._beat_at = time.monotonic() + BEAT_S
+        self._db_call(self.storage.beat, now, self._beat_state, self.core.active_s, time.time(), winapi.tick_ms(), winapi.boot_marker())
 
     # Действия пользователя (главный поток)
 
@@ -509,6 +737,10 @@ class Runtime:
         self.core.report_closed()
 
     def warning_closed(self) -> None:
+        if self._notice_shown:
+            self._notice, self._notice_shown = None, False
+            self._write_journal([Event("power_notice_closed", datetime.now())])
+            return
         self.core.dismiss_warning()
 
     def _process_actions(self, now: datetime) -> None:
@@ -546,6 +778,7 @@ class Runtime:
             # Файл поменяли, пока программы не было: его набор ждёт утра. Если отложенное отменили, request_settings его погасит.
             # Файл не прочитан: self.settings тогда умолчания, а не решение пользователя, действующие из журнала остаются.
             core.request_settings(self.settings, now)
+        core.apply_overdue(now)
         return core
 
     def _journal_settings(self) -> tuple[Settings | None, tuple[Settings, datetime] | None]:
@@ -711,8 +944,8 @@ class Runtime:
         if self.core.setup_open:
             return t["settings_apply_note_setup"]
         if s.apply_changes_now:
-            return t["settings_apply_note_now"]
-        return t["settings_apply_note"].format(morning=s.morning_time)
+            return t["settings_apply_note_now"].format(report=s.report_time, morning=s.morning_time)
+        return t["settings_apply_note"].format(report=s.report_time, morning=s.morning_time)
 
     def _settings_status(self, now: datetime) -> dict:
         t = self.cfg.texts
@@ -730,13 +963,71 @@ class Runtime:
             "key_blocked": blocked,
             "clock": t["settings_clock"].format(now=now.strftime("%H:%M"), offset=_utc_offset(now)),
             "note": self._apply_note(s),
+            "hibernate": winapi.hibernate_allowed(),
         }
+
+    def _running_programs(self) -> list[str]:
+        """Запущенные программы для списка в настройках. Не прочитались — остаётся поле для имени."""
+        try:
+            return programs.running()
+        except Exception:
+            self._record_error()
+            return []
+
+    def _preview(self, name: str, width: int, height: int) -> Image.Image | None:
+        """Фон для окна настроек, как на перерыве: ночью он почти чёрный, в уменьшенном виде не разобрать."""
+        try:
+            from . import backdrop  # не вверху: сбой Pillow не должен мешать запуску
+
+            return backdrop.render(name, "break", width, height, PREVIEW_SCALE, PREVIEW_ZONE)
+        except Exception:
+            self._record_error()
+            return None
+
+    # Программы, звонок и микрофон
+
+    def _poll_use(self, idle_s: float) -> tuple[programs.Use, bool, bool]:
+        """(программа из списка, которая сейчас используется; идёт ли звонок; занят ли микрофон).
+        Список берём действующий, а не из файла: добавленная ночью программа блокировку до утра не снимает."""
+        core = self.core
+        s = core.s
+        mono = time.monotonic()
+        sample = self._audio_sample()
+        locked = core.lock_visible or core.break_visible
+        front = ""
+        if s.allowed_programs and not locked and idle_s < s.active_gap_s:
+            try:
+                front = programs.front_name()
+            except Exception:
+                self._record_error()
+        if self._use_watch is None:
+            self._use_watch = programs.UseWatch()
+        use = self._use_watch.observe(mono, s.allowed_programs, sample, front, idle_s, s.active_gap_s, locked)
+        capture = sample.capture if sample is not None else frozenset()
+        callers = sorted(name for name in capture if not any(app in name.lower() for app in winapi.CALL_IGNORED_APPS))
+        # Своя камера на экране перерыва — не звонок: иначе перерыв сам себя спрячет. Поэтому при работающей камере звонок ищем только по микрофону.
+        if callers or winapi.call_in_progress(webcam=not self.presence.active):
+            self._call_until = mono + CALL_HOLD_S
+            self._caller = next((name for name in callers if name != programs.UNKNOWN_NAME), "")
+        self._in_call, self._mic_busy, self._use_known = mono < self._call_until, bool(capture), use.known
+        return use, self._in_call, self._mic_busy
+
+    def _audio_sample(self) -> programs.AudioSample | None:
+        if self._audio is None:
+            return None
+        sample, error = self._audio.latest(), self._audio.error
+        if error:
+            self._log_repeated(f"Звук не прочитан: {error}")
+        elif sample is None:  # ошибки нет, а образца нет: вызов Windows завис
+            self._log_repeated("Звук не прочитан: Windows не отвечает дольше 5 с")
+        return sample
 
     # Процессы ИИ
 
     def _poll_ai(self, now: datetime) -> tuple[bool, tuple[str, ...]]:
         """Процессы ИИ раз в ai_poll_s, только ночью и только если режим включён. Ошибка чтения — ИИ не виден:
-        блокировку она не снимает, а режим «ИИ» не включается. Ошибку пишем в error.log не чаще раза в минуту."""
+        блокировку она не снимает, а режим «ИИ» не включается. Уже идущий режим она не кончает: иначе сон оборвал бы работу ИИ,
+        а предел ставит ai_cap_time. Ошибку пишем в error.log не чаще раза в минуту."""
         s = self.core.s
         if not s.ai_mode_enabled or not self.core.in_night(now):
             return False, ()
@@ -750,7 +1041,7 @@ class Runtime:
             state = self._ai_watch.observe(ai_watch.Snapshot(mono, tuple(winapi.ai_process_trees(s.ai_processes))))
             self._ai_last = (state.active, state.names)
         except Exception:
-            self._ai_last = (False, ())
+            self._ai_last = (True, self._ai_last[1]) if self.core.ai_mode else (False, ())
             self._record_error()
         return self._ai_last
 
@@ -775,18 +1066,23 @@ class Runtime:
     def _pause_media(self, now: datetime) -> None:
         """Музыку и видео на паузу. Во время звонка не трогаем: пауза сорвёт встречу."""
         self.root.update_idletasks()  # окно блокировки сначала нарисуется, потом PowerShell (около 2 с)
-        if winapi.call_in_progress(webcam=not self.presence.active):  # камера перерыва, если ещё работает, не звонок (как в _step)
+        if self._in_call:  # тот же ответ, что получило ядро в этом опросе
             self.storage.log([Event("media_skipped", now, {"reason": "call"})])
             return
         self.storage.log([Event("media_pause", now, {"paused": winapi.pause_media()})])
 
-    def _sleep(self, now: datetime) -> None:
+    def _sleep(self, now: datetime) -> bool:
+        """False — обычный сон у компьютера есть, но Windows отказала. Когда его нет, погашенный экран — не отказ."""
         ok = winapi.suspend()
         method = "suspend"
+        refused = False
         if not ok:
+            self._sleep_code = winapi.last_error()  # сразу: следующий вызов Windows код сотрёт
+            refused = winapi.sleep_supported()
             winapi.monitor_off(self.root.winfo_id())
             method = "monitor_off"
-        self.storage.log([Event("sleep", now, {"method": method, "ok": ok})])
+        self._write_journal([Event("sleep", now, {"method": method, "ok": ok})])
+        return not refused
 
     def _mtime(self) -> int:
         try:
@@ -831,7 +1127,10 @@ class Runtime:
             self.core.request_settings(fresh.settings, now)
 
     def _record_error(self) -> None:
-        text = traceback.format_exc()
+        self._log_repeated(traceback.format_exc())
+
+    def _log_repeated(self, text: str) -> None:
+        """Одинаковый текст — не чаще раза в минуту."""
         write, repeats = self._throttle.should_write(text, time.monotonic())
         if write:
             suffix = f"\n(повторов за минуту: {repeats})" if repeats else ""
@@ -895,10 +1194,13 @@ class Runtime:
         wait = ""
         if core.wait_until is not None:
             wait = t["night_wait"].format(left=_mmss((core.wait_until - now).total_seconds()))
+        power, power_button = self._power_line(now)
         return {
             "title": title,
             "ai_view": core.ai_mode,
             "now": t["night_now"].format(now=now.strftime("%H:%M:%S")),
+            "power": power,
+            "power_button": power_button,
             "flash_label": flash_label,
             "flash_code": flash_code,
             "flash_timer": flash_timer,
@@ -912,6 +1214,35 @@ class Runtime:
             "banner": self._banner(),
         }
 
+    def _power_line(self, now: datetime) -> tuple[str, str]:
+        """Строка о ночном действии и подпись кнопки отмены. Пусто — не показывать."""
+        t = self.cfg.texts
+        core = self.core
+        if core.ai_mode or core.s.test_mode:
+            return "", ""
+        left = core.power_left(now)
+        button = "" if left is None else t["power_cancel_button"]
+        if core.power_error is not None:
+            return self._failure_text(core.power_error), button
+        if core.power_cancelled:
+            return t["power_cancelled"], ""
+        if left is None or core.wait_until is not None:  # код принят: до разблокировки действия не будет, а кнопка читалась бы как отмена разблокировки
+            return "", ""
+        once = core.night_action in ONCE_ACTIONS
+        if once and (self._in_call or self._mic_busy):
+            return t["power_wait_call"], button
+        if not self._use_known and (once or core.s.allowed_programs):
+            return t["power_wait_unknown"], button
+        return t[POWER_LEFT[core.night_action]].format(left=_mmss(left)), button
+
+    def _failure_text(self, failure: tuple[str, str, int]) -> str:
+        t = self.cfg.texts
+        action, reason, code = failure
+        why = t[POWER_REASONS[reason]]
+        if reason == "error":  # остальные причины без подстановок: скобка в своём тексте не должна уронить экран
+            why = why.format(code=code)
+        return t[POWER_FAILED[action]].format(reason=why)
+
     def _warning_view(self, now: datetime) -> dict:
         t = self.cfg.texts
         if self.core.break_warning_visible and not self.core.warning_visible:  # перед перерывом: отсчёт до него
@@ -922,11 +1253,12 @@ class Runtime:
                 "countdown": t["warn_countdown"].format(left=_mmss(left)),
                 "button": t["warn_button"],
             }
-        left = (self.core.unlock_until - now).total_seconds()
+        held = self.core.held_program
+        opened = self.core.unlock_until is not None and now < self.core.unlock_until
         return {
             "title": t["warn_title"],
-            "text": t["warn_text"],
-            "countdown": t["warn_countdown"].format(left=_mmss(left)),
+            "text": t["program_warn_text"].format(name=held) if held and not opened else t["warn_text"],
+            "countdown": t["warn_countdown"].format(left=_mmss(self.core.lock_returns_in(now))),
             "button": t["warn_button"],
         }
 
@@ -990,7 +1322,11 @@ class Runtime:
 
     def _tray_title(self, now: datetime) -> str:
         t = self.cfg.texts
+        if self.core.held_program:
+            return t["tray_waiting"].format(name=self.core.held_program)
         minutes = self.core.minutes_to_break(now)
         if minutes is None:
             return t["tray_night"].format(morning=self.core.night(now).morning.strftime("%H:%M"))
+        if minutes <= 0 and self._in_call and not self.core.break_visible:  # иначе не понять, почему перерыва нет
+            return t["tray_waiting"].format(name=self._caller) if self._caller else t["tray_call"]
         return t["tray_break"].format(min=math.ceil(minutes))

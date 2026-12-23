@@ -5,6 +5,7 @@ from datetime import date
 
 import pytest
 
+from app.config import BACKGROUNDS, NIGHT_ACTIONS, ONCE_ACTIONS
 from app.texts import LANGUAGES, RU, TEXTS
 
 
@@ -31,6 +32,21 @@ def test_english_has_no_cyrillic_left():
 
 def test_ukrainian_has_no_russian_only_letters():
     assert [key for key, text in TEXTS["uk"].items() if re.search("[ыЫъЪэЭёЁ]", text)] == []
+
+
+@pytest.mark.parametrize("language", sorted(TEXTS))
+def test_every_night_action_and_background_has_its_texts(language):
+    keys = {f"power_{action}" for action in NIGHT_ACTIONS} | {f"power_info_{action}" for action in NIGHT_ACTIONS}
+    keys |= {f"power_failed_{action}" for action in NIGHT_ACTIONS} | {f"power_left_{action}" for action in ("sleep", *ONCE_ACTIONS)}
+    keys |= {f"power_reason_{reason}" for reason in ("error", "blocked", "same_boot", "no_resume", "journal")}
+    keys |= {f"background_{name}" for name in BACKGROUNDS}
+    assert keys - set(TEXTS[language]) == set()
+
+
+@pytest.mark.parametrize("language", sorted(TEXTS))
+def test_the_product_name_in_the_programs_hint_is_the_real_one(language):
+    stem = TEXTS[language]["app_name"].rstrip("а")  # в русском и украинском имя стоит в родительном падеже
+    assert stem in TEXTS[language]["settings_programs_hint"]
 
 
 @pytest.mark.parametrize("language, shown", [("ru", "06.12.2026"), ("uk", "06.12.2026"), ("en", "06 Dec 2026")])

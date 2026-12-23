@@ -1,3 +1,4 @@
+import ast
 import re
 from pathlib import Path
 
@@ -5,10 +6,14 @@ import json
 
 import pytest
 
-from app.config import DEFAULT_TEXTS, Config, ConfigError, Settings, existing_install_settings, load, load_for_start, save, set_language, short_settings, validate
+from app.config import (
+    DEFAULT_TEXTS, NIGHT_ACTIONS, Config, ConfigError, Settings, existing_install_settings, load, load_for_start, save, set_language,
+    settings_from_payload, settings_payload, short_settings, validate,
+)
 from app.texts import EN, OLD_RU_TEXTS, UK
 
 APP = Path(__file__).resolve().parents[1] / "app"
+NEW_KEYS = ("allowed_programs", "night_action", "night_action_ack", "lock_background")
 
 
 def test_new_install_gets_thirty_minutes_and_existing_install_settings_keep_sixty(tmp_path):
@@ -50,11 +55,34 @@ def test_test_profile_uses_short_intervals():
 
 def test_every_text_the_ui_uses_is_defined():
     used = set()
-    for name in ("runtime.py", "__main__.py", "ui_settings.py", "usbkey.py"):
+    for name in ("runtime.py", "__main__.py", "ui_settings.py", "usbkey.py", "settings_form.py"):
         source = (APP / name).read_text(encoding="utf-8")
         used |= set(re.findall(r'\b(?:t|texts)\["(\w+)"\]', source))
+    form = set(re.findall(r'"((?:settings|power|background)_\w+)"', (APP / "settings_form.py").read_text(encoding="utf-8")))
+    assert {"settings_tab_break", "settings_error_ack", "settings_programs_full", "background_plain"} <= form
+    used |= form
     assert used
     assert used <= set(DEFAULT_TEXTS), used - set(DEFAULT_TEXTS)
+
+
+def text_dictionaries():
+    """Словари модулей, из которых ключ текста выбирают на ходу (как NIGHT_MESSAGES): хотя бы одно значение — ключ текста."""
+    found = {}
+    for path in APP.glob("*.py"):
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            value = getattr(node, "value", None)
+            if isinstance(value, ast.Dict):
+                texts = {v.value for v in value.values if isinstance(v, ast.Constant) and isinstance(v.value, str)}
+                if texts & set(DEFAULT_TEXTS):
+                    target = node.target if isinstance(node, ast.AnnAssign) else node.targets[0]
+                    found[f"{path.name}:{target.id}"] = texts
+    return found
+
+
+def test_every_text_chosen_from_a_dictionary_is_defined():
+    found = text_dictionaries()
+    assert {"runtime.py:NIGHT_MESSAGES", "runtime.py:POWER_LEFT", "runtime.py:POWER_FAILED", "runtime.py:POWER_REASONS", "settings_form.py:NIGHT_ACTION_TEXTS", "settings_form.py:BACKGROUND_TEXTS"} <= set(found)
+    assert {name: texts - set(DEFAULT_TEXTS) for name, texts in found.items() if texts - set(DEFAULT_TEXTS)} == {}
 
 
 def write_config(tmp_path, data):
@@ -115,6 +143,24 @@ def test_every_text_the_app_formats_is_checked_for_placeholders():
     for path in Path(app_config.__file__).parent.glob("*.py"):
         used.update(re.findall(r'\["(\w+)"\]\.format\(', path.read_text(encoding="utf-8")))
     assert used <= app_config.FORMATTED_TEXTS, used - app_config.FORMATTED_TEXTS
+
+
+def test_every_text_with_a_placeholder_is_checked():
+    """Ключ для format бывает выбран из словаря, и поиск по коду его не видит. Поэтому смотрим на сами тексты."""
+    from app.config import FORMATTED_TEXTS
+
+    assert {key for key, text in DEFAULT_TEXTS.items() if re.search(r"\{\w+\}", text)} - FORMATTED_TEXTS == set()
+    assert FORMATTED_TEXTS <= set(DEFAULT_TEXTS)
+
+
+def test_every_form_error_text_is_checked():
+    """Runtime.save_settings передаёт в format текст любой FormError, даже без подстановок: битая скобка в своём тексте сорвала бы сохранение."""
+    from app.config import FORMATTED_TEXTS
+
+    source = (APP / "settings_form.py").read_text(encoding="utf-8")
+    keys = set(re.findall(r'"(settings_error_\w+)"', source)) | set(re.findall(r'FormError\("(\w+)"', source))
+    assert {"settings_error_ack", "settings_error_number", "settings_programs_full"} <= keys
+    assert keys - FORMATTED_TEXTS == set()
 
 
 def test_file_saved_with_a_byte_order_mark_loads(tmp_path):
@@ -327,6 +373,92 @@ def test_ai_process_name_that_cannot_be_written_to_the_journal_is_refused(tmp_pa
     path.write_text('{"settings": {"ai_processes": ["\\ud800"]}}', encoding="utf-8")
     with pytest.raises(ConfigError):
         load(path)
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"allowed_programs": "Zoom.exe"},
+        {"allowed_programs": None},
+        {"allowed_programs": [1]},
+        {"allowed_programs": [""]},
+        {"allowed_programs": ["   "]},
+        {"allowed_programs": ["x" * 65]},
+        {"allowed_programs": ["C:\\Zoom\\Zoom.exe"]},
+        {"allowed_programs": ["bin/Zoom.exe"]},
+        {"allowed_programs": ["C:Zoom.exe"]},
+        {"allowed_programs": ["\ud800.exe"]},
+        {"allowed_programs": [f"{n}.exe" for n in range(6)]},
+        {"night_action": "reboot"},
+        {"night_action": "Sleep"},
+        {"night_action": None},
+        {"night_action": ["sleep"]},
+    ],
+)
+def test_invalid_programs_and_night_action_are_rejected(settings):
+    with pytest.raises(ConfigError):
+        settings_from_payload(settings, has_key=False)
+
+
+def test_a_path_in_the_program_list_does_not_reach_the_reason(tmp_path):
+    """Причина ошибки уходит в журнал, а путь содержит имя пользователя."""
+    path = write_config(tmp_path, {"settings": {"allowed_programs": ["C:\\Users\\Somebody\\Zoom.exe"]}})
+    _, error = load_for_start(path)
+    assert error and "allowed_programs" in error and "Somebody" not in error
+
+
+def test_program_names_are_trimmed_and_merged_before_the_limit():
+    names = [" Zoom.exe ", "Teams.exe", "ZOOM.EXE", "a.exe", "b.exe", "teams.exe", "x" * 64]
+    assert settings_from_payload({"allowed_programs": names}, has_key=False).allowed_programs == ("Zoom.exe", "Teams.exe", "a.exe", "b.exe", "x" * 64)
+
+
+@pytest.mark.parametrize("action", NIGHT_ACTIONS)
+def test_every_night_action_is_read(action):
+    assert settings_from_payload({"night_action": action}, has_key=False).night_action == action
+
+
+@pytest.mark.parametrize(
+    "stored, kept",
+    [
+        (["shutdown", "reboot", "sleep", 5, ["awake"], "hibernate", "shutdown"], ("hibernate", "shutdown")),
+        ("shutdown", ()),
+        (None, ()),
+        ({"shutdown": True}, ()),
+    ],
+)
+def test_acknowledgement_keeps_only_known_risky_actions_and_is_never_an_error(stored, kept):
+    assert settings_from_payload({"night_action_ack": stored}, has_key=False).night_action_ack == kept
+
+
+@pytest.mark.parametrize("stored", ["stars", 5, None, ["lake"], {}])
+def test_unknown_background_is_plain_and_never_an_error(stored):
+    s = settings_from_payload({"lock_background": stored, "night_time": "01:58"}, has_key=False)
+    assert (s.lock_background, s.night_time) == ("plain", "01:58")
+
+
+def test_new_settings_survive_the_file_and_the_journal(tmp_path):
+    chosen = Settings(
+        allowed_programs=("Zoom.exe", "Teams.exe"), night_action="shutdown", night_action_ack=("hibernate", "shutdown"), lock_background="lake"
+    )
+    assert validate(chosen) is chosen
+    path = tmp_path / "config.json"
+    save(path, Config(settings=chosen))
+    assert load(path).settings == chosen
+    assert settings_from_payload(json.loads(json.dumps(settings_payload(chosen))), has_key=False) == chosen
+
+
+def test_validate_checks_the_new_settings_too():
+    for wrong in (Settings(allowed_programs=("a\\b.exe",)), Settings(night_action="reboot")):
+        with pytest.raises(ConfigError):
+            validate(wrong)
+
+
+def test_an_old_file_and_an_old_journal_get_the_safe_defaults():
+    """Иначе после обновления появились бы «отложенные» изменения, которых человек не делал."""
+    old = {k: v for k, v in json.loads(json.dumps(settings_payload(Settings()))).items() if k not in NEW_KEYS}
+    s = settings_from_payload(old, has_key=False)
+    assert s == Settings()
+    assert tuple(getattr(s, key) for key in NEW_KEYS) == ((), "sleep", (), "plain")
 
 
 def test_ai_cap_must_follow_a_later_night_lock(tmp_path):

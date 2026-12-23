@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import runtime
+from app.config import Settings
 from app.failsafe import ErrorThrottle, FailCounter
 from app.runtime import Runtime
 
@@ -26,6 +27,9 @@ class FakeRoot:
 
     def after(self, ms, func):
         self.scheduled.append((ms, func))
+
+    def update_idletasks(self):
+        pass
 
 
 def make_runtime(tmp_path, root=None):
@@ -119,7 +123,7 @@ def make_screen_runtime(tmp_path, kind, *, report_open=True, report=None, warn=N
     rt.lock, rt.settings_ui, rt.tray, rt.presence, rt.storage = (Recorder() for _ in range(5))
     rt.report = report or Recorder()
     rt.warn = warn or Recorder()
-    rt.cfg = SimpleNamespace(texts={"tray_failsafe": "сбой"})
+    rt.cfg = SimpleNamespace(texts={"tray_failsafe": "сбой"}, settings=Settings())
     rt.guard = Guard()  # перехват выключен: включить его должен сам _sync_ui
     rt._lock_kind = None
     rt._night_view = lambda now: {}
