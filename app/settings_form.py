@@ -56,6 +56,7 @@ _BREAK = (
             _break_length(),  # в файле break_min_lock_s, в секундах
             _ranged("snooze_min", "settings_snooze"),
             _ranged("day_limit_h", "settings_day_limit"),
+            _ranged("sit_limit_h", "settings_sit_limit"),
             Field("break_presence", "settings_presence", "bool"),
             Field("break_move", "settings_move", "bool"),
         ),

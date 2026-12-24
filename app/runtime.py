@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from . import ai_watch, config, presence, programs, report, settings_form, usbkey, winapi
 from .config import ACK_ACTIONS, ONCE_ACTIONS, Config, Settings
-from .core import Core, Event, bypass_event, clock_events, flash_code as make_flash_code, flash_window, key_matches, restored_active, same_boot, usb_key_allowed
+from .core import SIT_BACK_S, Core, Event, bypass_event, clock_events, flash_code as make_flash_code, flash_window, key_matches, restored_active, same_boot, usb_key_allowed
 from .failsafe import ErrorThrottle, FailCounter, append_error_log
 from .storage import Storage
 from .tray import Tray
@@ -497,7 +497,7 @@ class Runtime:
         if self._keep_awake() is False and self.core.stay_awake:  # до сна: после конца режима Windows должна снова уметь уснуть
             events += self.core.power_failed(now, "awake", "error", winapi.last_error())
         self._report_missing_ack()
-        if self.core.lock_visible:  # съёмные диски и файл ключа ищем только на экране ночной блокировки
+        if self.core.lock_visible or self.core.sit_lock:  # съёмные диски и файл ключа ищем только на экране, который открывает ключ
             self._update_flash(self._roots())
         else:
             self._flash_root = None
@@ -746,7 +746,7 @@ class Runtime:
 
     def _sync_presence(self, kind: str | None) -> None:
         """Камера только на экране перерыва. Включается после паузы медиа и гаснет, как только перерыв ушёл."""
-        if kind == "break" and self.core.s.break_presence:
+        if kind == "break" and self.core.s.break_presence and not self._in_call:  # звонок под полной блокировкой: камера занята им
             self.presence.start()
         else:
             self.presence.stop()
@@ -1105,10 +1105,12 @@ class Runtime:
         """Новый день или запуск: что записали вчера и сколько раз сегодня уже говорили о пределе."""
         self._day_saved, self._day_stale = 0.0, True
         start, _ = report.bounds(day, self.core.s)
-        level, note, written = 0, "", None
-        for at, kind, data in self.storage.events_since(("day_limit", "evening_note", "note_read"), now - timedelta(days=NOTE_DAYS)):
+        level, note, written, skipped = 0, "", None, None
+        for at, kind, data in self.storage.events_since(("day_limit", "evening_note", "note_read", "sit_skip"), now - timedelta(days=NOTE_DAYS)):
             data = data if isinstance(data, dict) else {}
-            if kind == "day_limit":
+            if kind == "sit_skip":
+                skipped = at
+            elif kind == "day_limit":
                 if at >= start and type(data.get("level")) is int:
                     level = max(level, data["level"])
             elif kind == "evening_note":
@@ -1120,6 +1122,8 @@ class Runtime:
         self._note = note if today else ""
         self.core.note = "" if today else note
         self.core.restore_limit(level)
+        if skipped is not None:
+            self.core.restore_sit_skip(skipped)
         self._day_mark = day
 
     # Программы, звонок и микрофон
@@ -1291,10 +1295,14 @@ class Runtime:
         elif self.presence.present:
             countdown = t["break_wait_present"].format(sec=math.ceil(left))
         else:
-            countdown = t["break_wait_manual" if core.manual_break else "break_wait"].format(sec=math.ceil(left))
+            countdown = t["break_wait_manual" if core.manual_break or core.sit_lock else "break_wait"].format(sec=math.ceil(left))
         snooze = t["break_snooze"].format(minutes=_num(core.s.snooze_min)) if core.snooze_available(now) else ""
         if core.manual_break:
             snooze = t["break_cancel"]
+        extra = {}
+        if core.sit_lock:
+            extra = self._sit_view(now)
+            snooze = t["sit_skip"] if core.sit_skip_available(now) else ""
         return {
             "title": t["break_title"],
             "move": t[f"move_{self._move}"] if self.cfg.settings.break_move and self._move else "",
@@ -1303,7 +1311,31 @@ class Runtime:
             "water_text": t["break_drunk"],
             "snooze": snooze,
             "banner": self._banner(),
+            **extra,
         }
+
+    def _sit_view(self, now: datetime) -> dict:
+        """Полная блокировка: чем экран отличается от обычного перерыва."""
+        t = self.cfg.texts
+        core = self.core
+        view = {"water_text": "", "title": t["sit_title"].format(hours=self._sit_hours()), "move": t["sit_text"].format(minutes=self._break_minutes())}
+        if core.sit_skip_available(now):
+            view["note"] = t["sit_skip_note"].format(minutes=_minutes(t, SIT_BACK_S / 60))
+        elif core.sit_code_available(now):
+            period = core.s.emergency_code_period_min * 60
+            view |= {
+                "note": t["sit_code_note"],
+                "code": core.emergency_code,
+                "code_timer": t["night_code_timer"].format(left=_mmss(period - time.time() % period)),
+                "hint": t["night_code_hint"],
+                "check": t["night_code_button"],
+                "key": t["night_key_button"] if core.s.usb_one_click and self.flash_secret is not None else "",
+            }
+        return view
+
+    def _sit_hours(self) -> str:
+        """Сколько часов без перерыва, до десятых вниз: «4», «4.5»."""
+        return _num(int(self.core.stretch_s // 360) / 10)
 
     def _night_view(self, now: datetime) -> dict:
         t = self.cfg.texts
@@ -1437,8 +1469,17 @@ class Runtime:
                 "note": f"{t['remind_used']} {why}",
                 "buttons": [go, (t["remind_fold"], lambda: self._remind(lambda _now: core.remind_fold()))],
             }
+        elif card == "sit":
+            view |= {
+                "title": t["sit_card_title"],
+                "big": _mmss(core.sit_card_left or 0),
+                "lines": [t["sit_card_text"].format(hours=self._sit_hours(), minutes=minutes)],
+                "note": t["sit_card_note"],
+                "buttons": [go, (t["remind_fold"], lambda: self._remind(lambda _now: core.remind_fold()))],
+            }
         elif card == "strip":
-            view |= {"title": t["remind_strip"].format(min=stretch), "buttons": [go]}
+            left = core.sit_card_left
+            view |= {"title": t["remind_strip"].format(min=stretch) if left is None else t["sit_strip"].format(left=_mmss(left)), "buttons": [go]}
         elif card == "walk":
             view |= {
                 "title": t["remind_walk_title"],
@@ -1510,6 +1551,7 @@ class Runtime:
                 t["stat_water"].format(n=summary.water),
                 t["stat_snoozed"].format(n=summary.snoozed),
                 *([t["stat_reminders"].format(n=summary.reminders, done=summary.walks)] if summary.reminders else []),
+                *([t["stat_sit"].format(n=summary.sit)] if summary.sit else []),
                 t["stat_longest"].format(minutes=summary.longest_min),
                 *self._lock_lines(summary),
             ],

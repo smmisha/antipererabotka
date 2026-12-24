@@ -87,19 +87,22 @@ class LockScreen:
         self._after: str | None = None
         self._entry: tk.Entry | None = None
         self._dark = False
+        self._coded = False  # на экране перерыва есть поле кода: полная блокировка, которую сегодня уже открывали
         if on_test_exit is not None:
             root.bind_all("<Control-Shift-F12>", lambda _event: on_test_exit())
 
     def show(self, mode: str, view: dict) -> None:
         dark = mode == "night" and bool(view.get("ai_view"))  # режим «ИИ» — та же ночная блокировка, другой вид
+        coded = mode == "break" and bool(view.get("code"))
         rects = winapi.monitor_rects()
-        fresh = self.mode != mode or self._dark != dark
+        fresh = self.mode != mode or self._dark != dark or (coded and not self._coded)
         building = fresh or any(rect not in self._rects for rect in rects)
         try:
             if fresh:
                 self.hide()
                 self.mode = mode
                 self._dark = dark
+                self._coded = coded
                 self._build(mode, rects)
             else:
                 for rect in rects:  # монитор подключили при показанной блокировке: окно только для него
@@ -191,7 +194,7 @@ class LockScreen:
         for rect in rects:
             self._add_window(mode, rect)
         self._after = self.root.after(1000, self._keep_front)
-        if mode == "night" and self._wins:
+        if self._wins and "entry" in self._wins[0][1]:
             self._entry = self._wins[0][1]["entry"]
             self._entry.focus_force()
 
@@ -223,7 +226,7 @@ class LockScreen:
         if self._wins:
             win = self._wins[0][0]
             winapi.foreground(int(win.wm_frame(), 16))
-            if self.mode == "night" and self._entry is not None and self._entry.winfo_manager():  # поле на экране
+            if self._entry is not None and self._entry.winfo_manager():  # поле на экране
                 focused = self.root.focus_get()
                 on_button = isinstance(focused, tk.Button) and focused.winfo_toplevel() is win and focused.winfo_ismapped()
                 if focused is not self._entry and not on_button:  # до кнопки дошли клавишей Tab: не отбираем
@@ -239,10 +242,27 @@ class LockScreen:
             "countdown": _label(frame, TEXT_FONT, MUTED),
             "water": _button(frame, self.on_water, primary=True),
             "snooze": _button(frame, self.on_snooze),
-            "banner": _label(frame, SMALL_FONT, MUTED),
+            "note": _label(frame, SMALL_FONT, MUTED),  # полная блокировка: как открыть её раньше срока
         }
+        if self._coded:
+            w |= {
+                "code": _label(frame, CODE_FONT, FG),
+                "code_timer": _label(frame, SMALL_FONT, WARN),
+                "hint": _label(frame, SMALL_FONT, MUTED),
+                "entry": _entry(frame),
+                "actions": tk.Frame(frame, bg=BG),
+                "message": _label(frame, SMALL_FONT, WARN),
+            }
+            w["entry"].bind("<FocusIn>", lambda _event: setattr(self, "_entry", w["entry"]))
+            w["entry"].bind("<Return>", lambda _event: self._submit(w["entry"], w["message"]))
+        w["banner"] = _label(frame, SMALL_FONT, MUTED)
         for row, name in enumerate(w):
             w[name].grid(row=row, column=0, pady=ROW_PAD["break"])
+        if self._coded:  # как ночью: «Проверить код» справа, «Разблокировать флешкой» слева
+            w["key"] = _button(w["actions"], lambda: self._key_click(w["message"]))
+            w["check"] = _button(w["actions"], lambda: self._submit(w["entry"], w["message"]))
+            w["key"].grid(row=0, column=0, padx=8)
+            w["check"].grid(row=0, column=1, padx=8)
         return w
 
     def _night_widgets(self, frame: tk.Frame) -> dict:
@@ -437,8 +457,17 @@ def _update_break(w: dict, view: dict) -> None:
     w["countdown"].config(text=view["countdown"])
     enabled = bool(view["water_enabled"])  # пока кнопка заблокирована, она серая, а не синяя с плохим текстом
     w["water"].config(text=view["water_text"], state="normal" if enabled else "disabled", bg=ACCENT if enabled else BUTTON)
+    _toggle(w["water"], bool(view["water_text"]))  # полная блокировка открывается сама: о воде спросит карточка
     w["snooze"].config(text=view["snooze"] or "")
     _toggle(w["snooze"], bool(view["snooze"]))
+    w["note"].config(text=view.get("note", ""))
+    _toggle(w["note"], bool(view.get("note")))
+    if "code" in w:
+        for name in ("code", "code_timer", "hint", "check", "key"):
+            w[name].config(text=view.get(name, ""))
+        for name in ("code", "code_timer", "hint", "entry", "actions", "message"):
+            _toggle(w[name], bool(view.get("code")))
+        _toggle(w["key"], bool(view.get("key")))
     w["banner"].config(text=view["banner"])
     _toggle(w["banner"], bool(view["banner"]))
 

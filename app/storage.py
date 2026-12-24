@@ -42,6 +42,8 @@ ENDING_KINDS = (
     "unlock",
     "water_drunk",
     "break_snoozed",
+    "break_done",  # полная блокировка закончилась сама
+    "sit_skip",  # полную блокировку открыли раньше срока
     "idle_break",
     "night_lock_end",
     "test_exit",

@@ -22,6 +22,7 @@ def test_defaults_shown_in_the_window():
         "break_length_min": "5",
         "snooze_min": "10",
         "day_limit_h": "10",
+        "sit_limit_h": "4",
         "break_presence": True,
         "break_move": True,
         "night_time": "02:00",

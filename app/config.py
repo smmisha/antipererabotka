@@ -38,6 +38,7 @@ RANGES = {
     "ai_cpu_pct": (1, 100),
     "ai_io_kb": (10, 100000),
     "day_limit_h": (0, 24),  # 0: предела нет
+    "sit_limit_h": (0, 12),  # 0: программа и звонок держат перерыв сколько угодно
 }
 INT_RANGES = {
     "emergency_len": (8, 80),
@@ -109,6 +110,7 @@ class Settings:
     night_action_ack: tuple[str, ...] = ()  # с последствиями каких действий человек согласился
     lock_background: str = "plain"
     day_limit_h: float = 10  # после стольких активных часов за день — карточка и перерывы чаще. Только новые установки, см. _check_settings
+    sit_limit_h: float = 4  # столько без перерыва — и экран закрывается, даже если его держит программа из списка. Только новые установки, как и предел дня
     break_move: bool = True  # на экране перерыва одно движение для разминки
     # Не хранится в файле: выставляет только профиль --test.
     test_mode: bool = False
@@ -129,6 +131,7 @@ def short_settings() -> Settings:
         ai_quiet_min=1,
         ai_poll_s=5,
         day_limit_h=0,
+        sit_limit_h=0,
         test_mode=True,
     )
 
@@ -137,8 +140,8 @@ LEGACY_BREAK_INTERVAL_MIN = 60  # до 1.0.3.0 интервал был 60 мин
 
 
 def existing_install_settings() -> Settings:
-    """Настройки установки, которая уже работала, но снимка настроек у неё нет: интервал прежний, предела дня нет, остальное по умолчанию."""
-    return Settings(break_interval_min=LEGACY_BREAK_INTERVAL_MIN, day_limit_h=0)
+    """Настройки установки, которая уже работала, но снимка настроек у неё нет: интервал прежний, предела дня и полной блокировки нет, остальное по умолчанию."""
+    return Settings(break_interval_min=LEGACY_BREAK_INTERVAL_MIN, day_limit_h=0, sit_limit_h=0)
 
 
 DEFAULT_TEXTS = RU
@@ -235,6 +238,7 @@ def _check_settings(section) -> dict:
             _minutes(values[name])
     values.setdefault("break_interval_min", LEGACY_BREAK_INTERVAL_MIN)  # в файле или журнале без интервала действовало 60 минут: прежний интервал не меняем сами (§5.4)
     values.setdefault("day_limit_h", 0)  # предела дня раньше не было: установленной программе его не включаем
+    values.setdefault("sit_limit_h", 0)  # раньше список программ откладывал перерыв без срока: сами обещание не меняем
     if "ai_cap_time" not in values:  # в файле нет срока ИИ: он в утро, как и по умолчанию. Общий 08:00 при утре раньше 08:00 давал ошибку
         values["ai_cap_time"] = values.get("morning_time", Settings.morning_time)
     s = Settings(**values)
@@ -290,6 +294,7 @@ FORMATTED_TEXTS = frozenset({
     "settings_error_program_missing", "stat_reminders", "remind_title", "remind_program", "remind_later", "remind_again_title",
     "remind_again_text", "remind_strip", "remind_night_text",
     "limit_title", "limit_text", "limit_breaks", "stat_night",
+    "sit_title", "sit_text", "sit_skip_note", "sit_card_text", "sit_strip", "stat_sit",
 })
 
 

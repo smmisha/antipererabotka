@@ -318,9 +318,9 @@ def test_tab_key_goes_from_the_tabs_through_the_fields_to_save(root, window):
         order.append(widget)
         widget = widget.tk_focusNext()
     assert order[:5] == sw._tabs.winfo_children()
-    names = ("break_interval_min", "break_length_min", "snooze_min", "day_limit_h", "break_presence", "break_move")
-    assert order[5:11] == [sw._inputs[name] for name in names]
-    assert len(order) == 14 and order[-1] is sw._save_button  # поля скрытых вкладок пропущены
+    names = ("break_interval_min", "break_length_min", "snooze_min", "day_limit_h", "sit_limit_h", "break_presence", "break_move")
+    assert order[5:12] == [sw._inputs[name] for name in names]
+    assert len(order) == 15 and order[-1] is sw._save_button  # поля скрытых вкладок пропущены
 
 
 def test_scrollbar_appears_only_when_needed(root, window):

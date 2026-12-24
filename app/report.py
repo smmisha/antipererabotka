@@ -26,6 +26,7 @@ class Summary:
     restart: int
     reminders: int = 0  # карточек вместо перерыва, который держали программа или звонок
     walks: int = 0  # перерывов, сделанных по ним
+    sit: int = 0  # полных блокировок, открытых раньше срока
 
 
 @dataclass(frozen=True)
@@ -118,6 +119,7 @@ def summary(store: Storage, day: date, s: Settings) -> Summary:
         restart=counts["restart_during_lock"],
         reminders=counts["break_reminder"],
         walks=counts["break_done"],
+        sit=counts["sit_skip"],
     )
 
 
