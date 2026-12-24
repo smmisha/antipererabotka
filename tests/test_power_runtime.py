@@ -1175,7 +1175,7 @@ def test_an_older_journal_without_the_new_settings_changes_nothing(make_world):
     w = make_world(start=DAY)
     path = w.folder / config.CONFIG_NAME
     raw = json.loads(path.read_text(encoding="utf-8"))
-    old = {k: v for k, v in settings_payload(Settings()).items() if k not in ("allowed_programs", "night_action", "night_action_ack", "lock_background")}
+    old = {k: v for k, v in settings_payload(Settings()).items() if k not in ("allowed_programs", "night_action", "night_action_ack", "lock_background", "break_move")}
     path.write_text(json.dumps({**raw, "settings": old}), encoding="utf-8")
     storage = Storage(w.folder / "journal.sqlite3")
     storage.log([Event("settings_changed", DAY - timedelta(days=1), {"settings": old})])

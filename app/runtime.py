@@ -5,12 +5,13 @@ from __future__ import annotations
 import copy
 import math
 import queue
+import random
 import shutil
 import sqlite3
 import time
 import tkinter as tk
 import traceback
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -22,7 +23,7 @@ from .storage import Storage
 from .tray import Tray
 from .ui_card import Card, WarningWindow
 from .ui_lock import LockScreen
-from .ui_report import ReportWindow
+from .ui_report import NOTE_MAX, ReportWindow
 from .ui_settings import SettingsWindow
 
 if TYPE_CHECKING:
@@ -32,6 +33,8 @@ TICK_MS = 1000
 JOURNAL_BACKLOG = 1000  # событий, которых журнал пока не принял, помним не больше стольких
 BEAT_S = 10.0
 FLUSH_S = 30.0
+MOVES = 8  # движений для разминки: тексты move_1 — move_8
+NOTE_DAYS = 14  # вчерашняя запись ждёт первого рабочего дня после отпуска, но не вечно
 CONFIG_CHECK_S = 5.0
 NIGHT_CODE_KINDS = ("emergency_accepted", "unlock")  # по ним после перезапуска восстанавливаем попытки ночи
 NIGHT_MESSAGES = {
@@ -121,6 +124,12 @@ class Runtime:
     _sleep_code = 0  # код Windows последнего отказа обычного сна
     _notice: tuple[str, str, int] | None = None  # отказ ночного действия, о котором ещё не сказали вне блокировки
     remind: Card | None = None  # напоминание, пока перерыв или блокировку держит программа
+    _break_ready = False  # пункт трея «Перерыв сейчас» доступен
+    _day_mark: date | None = None  # день, для которого прочитаны активное время, предел и записи
+    _day_saved = 0.0  # активные секунды этого дня, уже записанные в журнал
+    _day_stale = True  # журнал с тех пор изменился: сумму пора прочитать заново
+    _note = ""  # записанное сегодня в отчёте: что сделать завтра
+    _move = 0  # номер движения на этом перерыве
     _notice_shown = False  # в окне предупреждения сейчас он, а не «Скоро блокировка»
 
     def __init__(
@@ -156,7 +165,7 @@ class Runtime:
             on_cancel=self.cancel_power,
             on_test_exit=self.test_exit if test else None,
         )
-        self.report = ReportWindow(root, on_close=self.report_closed, on_ai=self.ai_request)
+        self.report = ReportWindow(root, on_close=self.report_closed, on_ai=self.ai_request, on_note=self.save_note)
         self.warn = WarningWindow(root, on_close=self.warning_closed, brand=self._brand)
         self.remind = Card(root, brand=self._brand, shared=False)  # карточка появляется посреди звонка: собеседникам её видеть незачем
         self.settings_ui = SettingsWindow(
@@ -173,6 +182,9 @@ class Runtime:
         self.presence = presence.Presence()
         self.tray = Tray(
             title=cfg.texts["app_name"],
+            break_label=lambda: self.cfg.texts["tray_break_now"],
+            break_enabled=lambda: self._break_ready,
+            on_break=lambda: self.actions.put("break"),
             stats_label=lambda: self.cfg.texts["tray_stats"],
             settings_label=lambda: self.cfg.texts["tray_settings"],
             on_stats=lambda: self.actions.put("stats"),
@@ -480,6 +492,7 @@ class Runtime:
             reason=use.reason,
             use_known=use.known,
             mic_busy=mic_busy,
+            day_s=self._day_active(now),
         )
         if self._keep_awake() is False and self.core.stay_awake:  # до сна: после конца режима Windows должна снова уметь уснуть
             events += self.core.power_failed(now, "awake", "error", winapi.last_error())
@@ -617,6 +630,8 @@ class Runtime:
         core = self.core
         kind = "break" if core.break_visible else "night" if core.lock_visible else None
         if kind == "break":
+            if self._lock_kind != "break":
+                self._move = random.choice([n for n in range(1, MOVES + 1) if n != self._move])
             self.lock.show("break", self._break_view(now))
         elif kind == "night":
             self.lock.show("night", self._night_view(now))
@@ -653,10 +668,21 @@ class Runtime:
         self._notice_shown = notice
         self._show_reminder(now, card)
         self.tray.set_title(self._tray_title(now))
+        self._sync_menu(now)
         if appeared:
             self._pause_media(now)  # блокировка уже на экране и с перехватом клавиш: теперь музыка и видео
         self._sync_presence(kind)
         self._sync_settings(kind, now)
+
+    def _sync_menu(self, now: datetime) -> None:
+        """Пункт «Перерыв сейчас» серый, когда перерыв не начать. Ошибка меню не должна снимать блокировки."""
+        ready = self.core.can_break_now(now)
+        if ready != self._break_ready:
+            self._break_ready = ready
+            try:
+                self.tray.refresh_menu()
+            except Exception:
+                self._record_error()
 
     def _paint(self) -> None:
         """Фон под виджетами. Сначала на экране ровная блокировка, рисунок — после. Ошибка рисования её не снимает."""
@@ -731,6 +757,8 @@ class Runtime:
         if mono >= self._flush_at:
             self._flush_at = mono + FLUSH_S
             if self._db_call(self.storage.add_active, now, self._unflushed):
+                self._day_saved += self._unflushed  # если журнал сейчас не прочитается, считаем от этого
+                self._day_stale = True
                 self._unflushed = 0.0  # не записалось — останется до следующей удачной записи
         if self.core.heartbeat_state() != self._beat_state or mono >= self._beat_at:
             self._beat(now)
@@ -745,6 +773,12 @@ class Runtime:
     def ai_request(self, on: bool) -> None:
         """Галочка «Сейчас в фоне работает ИИ» из окна отчёта."""
         self.core.set_ai_request(on, datetime.now())
+
+    def save_note(self, text: str) -> None:
+        """Поле отчёта «Что сделать завтра». Последняя запись главнее, пустая — запись стёрли."""
+        if text != self._note:
+            self._note = text
+            self._write_journal([Event("evening_note", datetime.now(), {"text": text})])
 
     def water_drunk(self) -> None:
         self.storage.log(self.core.water_drunk(datetime.now()))
@@ -798,6 +832,8 @@ class Runtime:
             if action == "stats":
                 if not self.core.lock_visible:  # на экране ночной блокировки статистику из трея не открываем: окно легло бы поверх неё
                     self.core.open_report()
+            elif action == "break":
+                self._write_journal(self.core.break_now(now))
             elif action == "settings":
                 self.open_settings()
 
@@ -1050,6 +1086,42 @@ class Runtime:
             self._record_error()
             return None
 
+    # День: активное время, предел и вчерашняя запись
+
+    def _day_active(self, now: datetime) -> float:
+        """Активные секунды за сегодня. Берём из журнала: перезапуск, перевод часов и смена утра в настройках счёта не портят."""
+        day = report.day_of(now, self.core.s)
+        try:
+            if day != self._day_mark:
+                self._start_day(now, day)
+            if self._day_stale:
+                self._day_saved = report.active_s(self.storage, day, self.core.s)
+                self._day_stale = False
+        except Exception:  # журнал не прочитан: предел и запись подождут, блокировка важнее
+            self._record_error()
+        return self._day_saved + self._unflushed
+
+    def _start_day(self, now: datetime, day: date) -> None:
+        """Новый день или запуск: что записали вчера и сколько раз сегодня уже говорили о пределе."""
+        self._day_saved, self._day_stale = 0.0, True
+        start, _ = report.bounds(day, self.core.s)
+        level, note, written = 0, "", None
+        for at, kind, data in self.storage.events_since(("day_limit", "evening_note", "note_read"), now - timedelta(days=NOTE_DAYS)):
+            data = data if isinstance(data, dict) else {}
+            if kind == "day_limit":
+                if at >= start and type(data.get("level")) is int:
+                    level = max(level, data["level"])
+            elif kind == "evening_note":
+                text = data.get("text")
+                note, written = text[:NOTE_MAX] if isinstance(text, str) else "", report.day_of(at, self.core.s)
+            elif written is not None and written < day:
+                note = ""
+        today = written == day
+        self._note = note if today else ""
+        self.core.note = "" if today else note
+        self.core.restore_limit(level)
+        self._day_mark = day
+
     # Программы, звонок и микрофон
 
     def _poll_use(self, idle_s: float) -> tuple[programs.Use, bool, bool]:
@@ -1219,13 +1291,17 @@ class Runtime:
         elif self.presence.present:
             countdown = t["break_wait_present"].format(sec=math.ceil(left))
         else:
-            countdown = t["break_wait"].format(sec=math.ceil(left))
+            countdown = t["break_wait_manual" if core.manual_break else "break_wait"].format(sec=math.ceil(left))
+        snooze = t["break_snooze"].format(minutes=_num(core.s.snooze_min)) if core.snooze_available(now) else ""
+        if core.manual_break:
+            snooze = t["break_cancel"]
         return {
             "title": t["break_title"],
+            "move": t[f"move_{self._move}"] if self.cfg.settings.break_move and self._move else "",
             "countdown": countdown,
             "water_enabled": left <= 0,
             "water_text": t["break_drunk"],
-            "snooze": t["break_snooze"].format(minutes=_num(core.s.snooze_min)) if core.snooze_available(now) else "",
+            "snooze": snooze,
             "banner": self._banner(),
         }
 
@@ -1312,7 +1388,7 @@ class Runtime:
     def _warning_view(self, now: datetime) -> dict:
         t = self.cfg.texts
         if self.core.break_warning_visible and not self.core.warning_visible:  # перед перерывом: отсчёт до него
-            left = self.core.s.break_interval_min * 60 - self.core.active_s
+            left = self.core.break_in_s
             return {
                 "title": t["break_warn_title"],
                 "text": t["break_warn_text"].format(minutes=self._break_minutes()),
@@ -1375,7 +1451,23 @@ class Runtime:
                 "title": t["remind_night_title"],
                 "lines": [t["remind_night_text"].format(now=now.strftime("%H:%M"))],
                 "note": why,
-                "buttons": [(t["warn_button"], lambda: self._remind(lambda _now: core.remind_ok()))],
+                "buttons": [(t["warn_button"], lambda: self._remind(core.remind_ok))],
+            }
+        elif card == "note":
+            view |= {
+                "title": t["note_title"],
+                "lines": [core.note],
+                "note": t["note_from"],
+                "buttons": [(t["warn_button"], lambda: self._remind(core.remind_ok))],
+            }
+        elif card == "limit":
+            limit = core.s.day_limit_h
+            shorter = core.shorter_interval_min
+            view |= {
+                "title": t["limit_title"].format(hours=_num(limit + max(core.limit_level, 1) - 1)),
+                "lines": [t["limit_text"].format(limit=_num(limit))],
+                "note": t["limit_breaks"].format(minutes=_minutes(t, shorter)) if shorter < core.s.break_interval_min else "",
+                "buttons": [(t["warn_button"], lambda: self._remind(core.remind_ok))],
             }
         else:  # done и water
             view |= {
@@ -1392,10 +1484,15 @@ class Runtime:
         t = self.cfg.texts
         core = self.core
         day = report.day_of(now, core.s)
-        if self._report_data is None or self._report_day != day:
-            self._report_day = day
-            self._report_data = (report.summary(self.storage, day, core.s), report.week(self.storage, day, core.s))
-        summary, week = self._report_data
+        night_day = day if now >= report.bounds(day, core.s)[1] else day - timedelta(days=1)  # ночь, которая идёт, или прошлая
+        if self._report_data is None or self._report_day != (day, night_day):
+            self._report_day = day, night_day
+            self._report_data = (
+                report.summary(self.storage, day, core.s),
+                report.week(self.storage, day, core.s),
+                report.night(self.storage, night_day, core.s),
+            )
+        summary, week, past = self._report_data
         warning = countdown = ""
         if core.in_night(now):
             night = core.night(now)
@@ -1414,12 +1511,10 @@ class Runtime:
                 t["stat_snoozed"].format(n=summary.snoozed),
                 *([t["stat_reminders"].format(n=summary.reminders, done=summary.walks)] if summary.reminders else []),
                 t["stat_longest"].format(minutes=summary.longest_min),
-                t["stat_emergency"].format(n=summary.emergency),
-                t["stat_usb"].format(n=summary.usb),
-                t["stat_bypass"].format(n=summary.bypass),
-                t["stat_restart"].format(n=summary.restart),
-                t["stat_ai"].format(n=summary.ai_min),
+                *self._lock_lines(summary),
             ],
+            **self._night_block(past),
+            "note": {"label": t["note_label"], "text": self._note} if core.in_night(now) else None,
             "week_title": t["stat_week"],
             "week": [(d.strftime(t["week_date_format"]), hours) for d, hours in week],
             "hours": t["hours"],
@@ -1427,6 +1522,21 @@ class Runtime:
             "ai": self._ai_view(now) if core.s.ai_mode_enabled else None,
             "button": t["report_ok"],
         }
+
+    def _lock_lines(self, part: report.Summary | report.NightSummary) -> list[str]:
+        """Разблокировки, обходы и перезагрузки: только то, что было."""
+        t = self.cfg.texts
+        return [t[f"stat_{name}"].format(n=getattr(part, name)) for name in ("emergency", "usb", "bypass", "restart") if getattr(part, name)]
+
+    def _night_block(self, past: report.NightSummary | None) -> dict:
+        t = self.cfg.texts
+        if past is None:
+            return {"night_title": "", "night": []}
+        start, end = (d.strftime(t["week_date_format"]) for d in (past.day, past.day + timedelta(days=1)))
+        lines = self._lock_lines(past) or [t["stat_night_clean"]]
+        if past.ai_min:
+            lines.append(t["stat_ai"].format(n=past.ai_min))
+        return {"night_title": t["stat_night"].format(start=start, end=end), "night": lines}
 
     def _ai_view(self, now: datetime) -> dict:
         t = self.cfg.texts

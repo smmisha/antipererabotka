@@ -235,6 +235,7 @@ class LockScreen:
         w = {
             "logo": logo(frame, BG, size=56),
             "title": _label(frame, TITLE_FONT, FG),
+            "move": _label(frame, TEXT_FONT, FG),  # одно движение для разминки
             "countdown": _label(frame, TEXT_FONT, MUTED),
             "water": _button(frame, self.on_water, primary=True),
             "snooze": _button(frame, self.on_snooze),
@@ -431,6 +432,8 @@ def _make_compact(w: dict, title: bool) -> None:
 
 def _update_break(w: dict, view: dict) -> None:
     w["title"].config(text=view["title"])
+    w["move"].config(text=view.get("move", ""))
+    _toggle(w["move"], bool(view.get("move")))
     w["countdown"].config(text=view["countdown"])
     enabled = bool(view["water_enabled"])  # пока кнопка заблокирована, она серая, а не синяя с плохим текстом
     w["water"].config(text=view["water_text"], state="normal" if enabled else "disabled", bg=ACCENT if enabled else BUTTON)

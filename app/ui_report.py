@@ -15,22 +15,29 @@ REPORT_TITLE_FONT = ("Segoe UI", 26, "bold")
 REPORT_MIN_SIZE = (400, 500)  # меньше не делаем: иначе текст и кнопки перестают помещаться
 REPORT_MAX_HEIGHT = 0.8  # доля высоты экрана; остальное — заголовок окна и панель задач
 REPORT_PAD_X = 36  # боковые отступы; это пиксели Tk, при масштабе Windows они не растут
+NOTE_MAX = 200  # знаков в записи на завтра
+NOTE_SAVE_MS = 1500  # пауза в наборе, после которой запись сохраняется
 WEEK_ROW = 28  # высота строки графика за 7 дней
 
 
 class ReportWindow:
-    def __init__(self, root: tk.Tk, on_close: Callable[[], None], on_ai: Callable[[bool], None]) -> None:
+    def __init__(self, root: tk.Tk, on_close: Callable[[], None], on_ai: Callable[[bool], None], on_note: Callable[[str], None] = lambda text: None) -> None:
         self.root = root
         self.on_close = on_close
         self.on_ai = on_ai
+        self.on_note = on_note  # запись на завтра: после паузы в наборе и перед закрытием окна
         self.win: tk.Toplevel | None = None
         self._countdown: tk.Label | None = None
         self._ai_var: tk.BooleanVar | None = None
         self._ai_check: tk.Checkbutton | None = None
         self._ai_note: tk.Label | None = None
+        self._note_var: tk.StringVar | None = None
+        self._note_after: str | None = None
         self._wrapped: list[tk.Widget] = []  # подписи и галочка: переносятся по ширине окна
 
     def show(self, view: dict) -> None:
+        if self.win is not None and (self._note_var is not None) != (view.get("note") is not None):
+            self.hide()  # окно открыли днём, а наступило время отчёта: в нём есть ещё предупреждение и поле
         if self.win is None:
             self._build(view)
         self._set_countdown(view["countdown"])
@@ -42,6 +49,8 @@ class ReportWindow:
 
     def hide(self) -> None:
         if self.win is not None:
+            self._save_note()
+            self._note_var = None
             self.win.destroy()
             self.win = None
             self._countdown = None
@@ -59,6 +68,31 @@ class ReportWindow:
             self._countdown.pack(anchor="w", before=self._below_countdown)
         elif not text and shown:
             self._countdown.pack_forget()
+
+    def _save_note(self) -> None:
+        if self._note_after is not None:
+            self.root.after_cancel(self._note_after)
+            self._note_after = None
+            self.on_note(self._note_var.get().strip()[:NOTE_MAX])
+
+    def _note_typed(self) -> None:
+        if len(self._note_var.get()) > NOTE_MAX:
+            self._note_var.set(self._note_var.get()[:NOTE_MAX])
+        if self._note_after is not None:
+            self.root.after_cancel(self._note_after)
+        self._note_after = self.root.after(NOTE_SAVE_MS, self._save_note)
+
+    def _build_note(self, footer: tk.Frame, note: dict) -> None:
+        """Одна строка о завтрашнем дне: с ней легче закрыть работу."""
+        self._label(footer, note["label"], SMALL_FONT, FG).pack(anchor="w")
+        self._note_var = tk.StringVar(master=footer, value=note["text"])
+        self._note_var.trace_add("write", lambda *_args: self._note_typed())
+        entry = tk.Entry(
+            footer, textvariable=self._note_var, font=SMALL_FONT, bg=CODE_BG, fg=FG, insertbackground=FG, relief="flat", bd=6,
+            highlightthickness=1, highlightbackground=LINE, highlightcolor=ACCENT,
+        )
+        entry.bind("<Return>", lambda _event: self._save_note())
+        entry.pack(fill="x", pady=(6, 12))
 
     def _build_ai(self, footer: tk.Frame, ai: dict) -> None:
         """Галочка режима «ИИ». Серая, пока ИИ не виден: поставить её без ИИ нельзя."""
@@ -96,6 +130,8 @@ class ReportWindow:
         footer = tk.Frame(win, bg=BG, padx=REPORT_PAD_X)
         footer.pack(side="bottom", fill="x")
         _rule(footer).pack(fill="x", pady=(0, 14))
+        if view.get("note") is not None:
+            self._build_note(footer, view["note"])
         self._countdown = self._label(footer, "", TEXT_FONT, WARN)
         if view.get("ai") is not None:
             self._build_ai(footer, view["ai"])
@@ -125,6 +161,11 @@ class ReportWindow:
             self._label(body, view["warning"], TEXT_FONT, WARN).pack(anchor="w", pady=(0, 14))
         for line in view["lines"]:
             self._label(body, line, TEXT_FONT, FG).pack(anchor="w", pady=3)
+        if view.get("night"):
+            _rule(body).pack(fill="x", pady=(18, 16))
+            self._label(body, view["night_title"], TEXT_FONT, MUTED).pack(anchor="w", pady=(0, 6))
+            for line in view["night"]:
+                self._label(body, line, TEXT_FONT, FG).pack(anchor="w", pady=3)
         _rule(body).pack(fill="x", pady=(18, 16))
         self._label(body, view["week_title"], TEXT_FONT, MUTED).pack(anchor="w", pady=(0, 8))
         _week_chart(body, view["week"], view["hours"]).pack(fill="x")

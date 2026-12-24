@@ -37,6 +37,7 @@ RANGES = {
     "ai_poll_s": (5, 60),
     "ai_cpu_pct": (1, 100),
     "ai_io_kb": (10, 100000),
+    "day_limit_h": (0, 24),  # 0: предела нет
 }
 INT_RANGES = {
     "emergency_len": (8, 80),
@@ -44,7 +45,7 @@ INT_RANGES = {
     "flash_unlocks_per_night": (0, 50),  # 0: флешка ночью не разблокирует
     "emergency_unlocks_per_night": (0, 50),  # 0 только при ключе на флешке, см. night_exit
 }
-BOOL_FIELDS = ("ai_mode_enabled", "break_presence", "apply_changes_now", "usb_one_click")
+BOOL_FIELDS = ("ai_mode_enabled", "break_presence", "apply_changes_now", "usb_one_click", "break_move")
 AI_PROCESSES_MAX = 20
 PROGRAMS_MAX = 5
 PROGRAM_NAME_MAX = 64
@@ -107,6 +108,8 @@ class Settings:
     night_action: str = "sleep"
     night_action_ack: tuple[str, ...] = ()  # с последствиями каких действий человек согласился
     lock_background: str = "plain"
+    day_limit_h: float = 10  # после стольких активных часов за день — карточка и перерывы чаще. Только новые установки, см. _check_settings
+    break_move: bool = True  # на экране перерыва одно движение для разминки
     # Не хранится в файле: выставляет только профиль --test.
     test_mode: bool = False
 
@@ -125,6 +128,7 @@ def short_settings() -> Settings:
         warn_before_lock_s=10,
         ai_quiet_min=1,
         ai_poll_s=5,
+        day_limit_h=0,
         test_mode=True,
     )
 
@@ -133,8 +137,8 @@ LEGACY_BREAK_INTERVAL_MIN = 60  # до 1.0.3.0 интервал был 60 мин
 
 
 def existing_install_settings() -> Settings:
-    """Настройки установки, которая уже работала, но снимка настроек у неё нет: интервал прежний, остальное по умолчанию."""
-    return Settings(break_interval_min=LEGACY_BREAK_INTERVAL_MIN)
+    """Настройки установки, которая уже работала, но снимка настроек у неё нет: интервал прежний, предела дня нет, остальное по умолчанию."""
+    return Settings(break_interval_min=LEGACY_BREAK_INTERVAL_MIN, day_limit_h=0)
 
 
 DEFAULT_TEXTS = RU
@@ -230,6 +234,7 @@ def _check_settings(section) -> dict:
         if name in values:
             _minutes(values[name])
     values.setdefault("break_interval_min", LEGACY_BREAK_INTERVAL_MIN)  # в файле или журнале без интервала действовало 60 минут: прежний интервал не меняем сами (§5.4)
+    values.setdefault("day_limit_h", 0)  # предела дня раньше не было: установленной программе его не включаем
     if "ai_cap_time" not in values:  # в файле нет срока ИИ: он в утро, как и по умолчанию. Общий 08:00 при утре раньше 08:00 давал ошибку
         values["ai_cap_time"] = values.get("morning_time", Settings.morning_time)
     s = Settings(**values)
@@ -276,7 +281,7 @@ FORMATTED_TEXTS = frozenset({
     "settings_apply_note_now", "hours", "settings_error_ack", "settings_error_one_click",
     "settings_clock", "settings_default", "settings_error_order", "settings_error_no_exit", "settings_error_time",
     "settings_error_integer", "settings_error_number", "usb_write_failed", "usb_night", "usb_config_broken",
-    "usb_not_removable", "usb_done", "break_wait_present", "break_wait", "break_snooze", "ai_dark", "ai_detected",
+    "usb_not_removable", "usb_done", "break_wait_present", "break_wait", "break_wait_manual", "break_snooze", "ai_dark", "ai_detected",
     "night_title", "night_now", "night_wait", "night_code_timer", "flash_timer", "break_warn_text", "report_warning",
     "report_left", "stat_active", "stat_water", "stat_snoozed", "stat_longest", "stat_emergency", "stat_usb",
     "stat_bypass", "stat_restart", "stat_ai", "tray_night", "tray_break", "tray_waiting", "program_warn_text",
@@ -284,6 +289,7 @@ FORMATTED_TEXTS = frozenset({
     "power_failed_shutdown", "power_failed_awake", "power_reason_error", "settings_programs_full", "settings_error_program",
     "settings_error_program_missing", "stat_reminders", "remind_title", "remind_program", "remind_later", "remind_again_title",
     "remind_again_text", "remind_strip", "remind_night_text",
+    "limit_title", "limit_text", "limit_breaks", "stat_night",
 })
 
 

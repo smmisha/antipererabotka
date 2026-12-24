@@ -21,7 +21,8 @@ def test_new_install_gets_thirty_minutes_and_existing_install_settings_keep_sixt
     path = tmp_path / "config.json"
     save(path, Config())
     assert load(path).settings.break_interval_min == 30
-    assert existing_install_settings() == Settings(break_interval_min=60)
+    assert load(path).settings.day_limit_h == 10
+    assert existing_install_settings() == Settings(break_interval_min=60, day_limit_h=0)
 
 
 def test_defaults_match_the_spec():
@@ -166,7 +167,7 @@ def test_every_form_error_text_is_checked():
 def test_file_saved_with_a_byte_order_mark_loads(tmp_path):
     path = tmp_path / "config.json"
     path.write_text("﻿" + json.dumps({"settings": {}}), encoding="utf-8")  # PowerShell 5.1 пишет BOM
-    assert load(path).settings == Settings(break_interval_min=60)  # в файле нет интервала: прежние 60 минут (см. _check_settings)
+    assert load(path).settings == Settings(break_interval_min=60, day_limit_h=0)  # в файле нет интервала и предела: прежние 60 минут и без предела (см. _check_settings)
 
 
 def test_invalid_text_is_rejected(tmp_path):

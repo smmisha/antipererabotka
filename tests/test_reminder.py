@@ -188,7 +188,7 @@ def test_buttons_do_nothing_without_their_card():
     core = Core(Settings(), DAY)
     assert core.remind_go(DAY) == core.remind_later(DAY) == core.remind_water(DAY, True) == []
     core.remind_fold()
-    core.remind_ok()
+    assert core.remind_ok(DAY) == []
     assert core.card == ""
 
 
@@ -199,7 +199,7 @@ def test_sleep_reminder_repeats_every_half_hour_until_the_program_ends():
     night.program = "Zoom.exe"
     night.run(at(0, 1))
     assert night.core.card == "night"
-    night.core.remind_ok()
+    night.core.remind_ok(night.now)
     night.run(at(29))
     assert night.core.card == ""
     night.run(at(31))

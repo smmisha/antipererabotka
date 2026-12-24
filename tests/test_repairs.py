@@ -129,7 +129,7 @@ def test_a_failed_keyboard_hook_is_written_once_not_on_every_tick(tmp_path):
     """Хук не установился: блокировка на экране есть, клавиши не перехватываются. Об этом пишем один раз, а не на каждом тике."""
     rt = Runtime.__new__(Runtime)
     rt.data = tmp_path
-    rt.core = SimpleNamespace(break_visible=True, lock_visible=False, report_open=False, warning_visible=False, break_warning_visible=False)
+    rt.core = SimpleNamespace(break_visible=True, lock_visible=False, report_open=False, warning_visible=False, break_warning_visible=False, can_break_now=lambda now: False)
     rt.lock, rt.report, rt.warn, rt.tray, rt.settings_ui, rt.root = (MagicMock() for _ in range(6))
     rt.cfg = Config()
     rt.guard = SimpleNamespace(active=False, start=lambda: False, stop=lambda: None)

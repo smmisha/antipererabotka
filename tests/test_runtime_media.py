@@ -38,6 +38,12 @@ class Journal:
     def log(self, events):
         self.events.extend(events)
 
+    def events_since(self, *_args):
+        return []
+
+    def active_rows(self, *_args):
+        return []
+
     def pairs(self):
         return [(e.kind, e.payload) for e in self.events]
 
@@ -71,6 +77,7 @@ def runtime_with(core, journal):
     rt.tray = Quiet()
     rt.guard = KeyGuard()
     rt._lock_kind = None
+    rt._unflushed = 0.0
     rt._break_view = lambda now: {}
     rt._night_view = lambda now: {}
     rt._tray_title = lambda now: ""
@@ -79,7 +86,8 @@ def runtime_with(core, journal):
 
 def screen(break_visible=False, lock_visible=False):
     return SimpleNamespace(
-        card="", break_visible=break_visible, lock_visible=lock_visible, report_open=False, warning_visible=False, break_warning_visible=False, s=Settings()
+        card="", break_visible=break_visible, lock_visible=lock_visible, report_open=False, warning_visible=False, break_warning_visible=False, s=Settings(),
+        can_break_now=lambda now: False,
     )
 
 

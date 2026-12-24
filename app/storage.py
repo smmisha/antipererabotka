@@ -250,6 +250,10 @@ class Storage:
         """Был ли в журнале хоть один запуск или событие. По этому отличаем первый запуск от удаления config.json."""
         return self.db.execute("SELECT 1 FROM events LIMIT 1").fetchone() is not None
 
+    def started_before(self, at: datetime) -> bool:
+        """Журнал вёлся уже до этого времени."""
+        return self.db.execute("SELECT 1 FROM events WHERE typeof(ts) = 'text' AND ts < ? LIMIT 1", (_ts(at),)).fetchone() is not None
+
     def add_active(self, at: datetime, secs: float) -> None:
         if secs <= 0:
             return

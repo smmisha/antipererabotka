@@ -53,7 +53,7 @@ def test_summary_counts_the_day_from_0800_to_0200(tmp_path):
         Event("bypass", datetime(2026, 10, 26, 1, 10), {"reason": "restart"}),
     ])
     result = summary(db, date(2026, 10, 25), Settings())
-    assert result.active_h == 0.7
+    assert result.active_h == 0.9  # работа в 02:30, после разблокировки, — это всё ещё 25-е
     assert result.water == 1
     assert result.longest_min == 90
     assert result.emergency == 1

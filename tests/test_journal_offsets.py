@@ -16,7 +16,7 @@ import pytest
 from app import config
 from app.config import Settings
 from app.core import Core
-from app.report import summary
+from app.report import ai_minutes
 from app.runtime import Runtime
 from app.storage import Storage
 
@@ -225,8 +225,8 @@ def test_zoned_ai_mode_start_pairs_with_a_plain_end(tmp_path):
         "zoned.sqlite3",
         [(with_machine_offset(LOCAL), "ai_mode_start", "{}"), ("2026-12-17T02:55:00", "ai_mode_end", "{}")],
     )
-    assert summary(plain, date(2026, 12, 17), SETTINGS).ai_min == 25
-    assert summary(zoned, date(2026, 12, 17), SETTINGS).ai_min == 25
+    assert ai_minutes(plain, date(2026, 12, 16), SETTINGS) == 25
+    assert ai_minutes(zoned, date(2026, 12, 16), SETTINGS) == 25
 
 
 # Испорченный heartbeat и строки, у которых время записано не текстом (BLOB): запуск не падает, причина попадает в error.log.

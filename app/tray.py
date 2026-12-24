@@ -22,12 +22,16 @@ class Tray:
         title: str,
         stats_label: Callable[[], str],
         settings_label: Callable[[], str],
+        break_label: Callable[[], str],
+        break_enabled: Callable[[], bool],
         on_stats: Callable[[], None],
+        on_break: Callable[[], None],
         on_settings: Callable[[], None],
     ) -> None:
-        """Подписи меню — функции: после смены языка refresh_menu() берёт их заново."""
+        """Подписи и доступность пунктов — функции: refresh_menu() берёт их заново."""
         menu = pystray.Menu(
             pystray.MenuItem(lambda _item: stats_label(), lambda _icon, _item: on_stats(), default=True),
+            pystray.MenuItem(lambda _item: break_label(), lambda _icon, _item: on_break(), enabled=lambda _item: break_enabled()),
             pystray.MenuItem(lambda _item: settings_label(), lambda _icon, _item: on_settings()),
         )
         self.icon = pystray.Icon("antipererabotka", icon_image(), title, menu)

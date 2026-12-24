@@ -88,6 +88,9 @@ class Screen:
     def report_closed(self):
         self.report_open = False
 
+    def can_break_now(self, now):
+        return False
+
 
 class Guard:
     """Перехват клавиатуры: start и stop меняют active, как настоящий хук."""

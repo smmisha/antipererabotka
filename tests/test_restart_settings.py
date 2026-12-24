@@ -336,7 +336,7 @@ def test_waiting_change_applies_when_the_computer_was_off_all_day(tmp_path):
 @pytest.mark.parametrize("when", [NOON, NIGHT])
 def test_old_file_and_old_journal_change_nothing(tmp_path, when):
     """Файл и журнал прошлой версии не знают новых полей: действуют умолчания, ничего не ждёт и ничего не пишется."""
-    names = ("allowed_programs", "night_action", "night_action_ack", "lock_background")
+    names = ("allowed_programs", "night_action", "night_action_ack", "lock_background", "break_move")
     old = {k: v for k, v in config.settings_payload(Settings()).items() if k not in names}
     rt = restart(tmp_path, Settings(), journal=[Event("settings_changed", DAY0, {"settings": old})])
     rt.cfg_path.write_text(json.dumps({"settings": old}), encoding="utf-8")

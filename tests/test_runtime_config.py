@@ -57,14 +57,18 @@ def test_tray_menu_labels_follow_the_current_texts():
     texts = dict(RU)
     tray = Tray(
         title=texts["app_name"],
+        break_label=lambda: texts["tray_break_now"],
+        break_enabled=lambda: False,
+        on_break=lambda: None,
         stats_label=lambda: texts["tray_stats"],
         settings_label=lambda: texts["tray_settings"],
         on_stats=lambda: None,
         on_settings=lambda: None,
     )
-    assert [item.text for item in tray.icon.menu] == [RU["tray_stats"], RU["tray_settings"]]
+    assert [item.text for item in tray.icon.menu] == [RU["tray_stats"], RU["tray_break_now"], RU["tray_settings"]]
+    assert [item.enabled for item in tray.icon.menu] == [True, False, True]
     texts.update(UK)
-    assert [item.text for item in tray.icon.menu] == [UK["tray_stats"], UK["tray_settings"]]
+    assert [item.text for item in tray.icon.menu] == [UK["tray_stats"], UK["tray_break_now"], UK["tray_settings"]]
 
 
 def test_settings_file_that_could_not_be_read_is_read_again(tmp_path, monkeypatch):

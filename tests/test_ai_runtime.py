@@ -131,16 +131,16 @@ def test_ai_titles_are_short_and_unique():
     assert ai_watch.ai_titles(("Unknown.exe",)) == "Unknown.exe"
 
 
-def test_report_counts_the_mode_of_the_night_before_the_day(tmp_path):
+def test_mode_minutes_belong_to_the_day_the_night_ends(tmp_path):
     db = Storage(tmp_path / "journal.sqlite3")
     db.log(
         [
             Event("ai_mode_start", datetime(2026, 10, 26, 2, 10), {"processes": ["claude.exe"]}),
             Event("ai_mode_end", datetime(2026, 10, 26, 2, 25), {"reason": "quiet"}),
-            Event("ai_mode_start", datetime(2026, 10, 25, 2, 0), {"processes": []}),  # ночь перед предыдущим днём
+            Event("ai_mode_start", datetime(2026, 10, 25, 2, 0), {"processes": []}),  # предыдущая ночь
             Event("ai_mode_end", datetime(2026, 10, 25, 2, 30), {"reason": "cap"}),
             Event("ai_mode_start", datetime(2026, 10, 26, 3, 0), {"processes": []}),  # журнал оборвался: не считаем
         ]
     )
-    assert ai_minutes(db, date(2026, 10, 26), Settings()) == 15
+    assert ai_minutes(db, date(2026, 10, 25), Settings()) == 15
     db.close()
