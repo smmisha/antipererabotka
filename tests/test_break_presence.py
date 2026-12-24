@@ -1,8 +1,16 @@
 """Отсчёт перерыва по времени отсутствия у экрана и модуль присутствия без настоящей камеры."""
 
+import shutil
+import subprocess
+import sys
+import threading
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 
+import cv2
+
+from app import presence
 from app.config import Settings
 from app.core import Core
 from app.presence import Presence
@@ -89,3 +97,124 @@ def test_presence_reports_face_and_releases_camera():
     presence.stop()
     assert presence.present is None
     assert camera.released
+
+
+def test_without_camera_presence_is_not_active():
+    # Без камеры приложение не считает свою камеру занятой: звонок тогда отменяет перерыв, как обычно.
+    presence = Presence(open_camera=lambda: None)
+    presence.start()
+    deadline = time.monotonic() + 2
+    while presence.active and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert presence.active is False
+    presence.stop()
+
+
+def test_camera_counts_as_active_until_stop():
+    camera = FakeCamera()
+    presence = Presence(open_camera=lambda: camera, has_face=lambda frame: False)
+    presence.start()
+    assert presence.active is True
+    presence.stop()
+    assert presence.active is False
+    assert camera.released
+
+
+def test_cascade_loads_from_a_cyrillic_path(tmp_path):
+    folder = tmp_path / "каскад"
+    folder.mkdir()
+    copy = folder / presence.CASCADE_NAME
+    shutil.copyfile(cv2.data.haarcascades + presence.CASCADE_NAME, copy)
+    cascade = presence._load_cascade(str(copy))
+    assert cascade is not None and not cascade.empty()
+
+
+def test_missing_cascade_file_gives_none(tmp_path):
+    assert presence._load_cascade(str(tmp_path / "нет.xml")) is None
+
+
+def test_without_cascade_the_camera_stays_off(monkeypatch):
+    monkeypatch.setattr(presence, "_CASCADE", None)
+    assert presence._open_camera() is None
+
+
+def test_module_imports_without_opencv():
+    # Без OpenCV приложение запускается, камера просто не включается. Проверяем в отдельном процессе: cv2 в этом прогоне уже загружен.
+    code = (
+        "import sys\n"
+        "sys.modules['cv2'] = None\n"  # импорт cv2 падает, как при неудачной загрузке OpenCV
+        "from app import presence\n"
+        "assert presence.cv2 is None\n"
+        "assert presence._CASCADE is None\n"
+        "watcher = presence.Presence()\n"
+        "watcher.start()\n"
+        "watcher.stop()\n"
+        "assert watcher.present is None\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-X", "utf8", "-c", code],
+        cwd=Path(__file__).resolve().parent.parent,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+    )
+    assert done.returncode == 0, done.stderr
+
+
+class SilentCamera(FakeCamera):
+    """Камера открылась, а кадров не отдаёт: отказ доступа или камеру отключили во время перерыва."""
+
+    def read(self):
+        return False, None
+
+
+def test_camera_without_frames_is_released(monkeypatch):
+    monkeypatch.setattr(presence, "NO_FRAME_S", 0.2, raising=False)  # вместо десяти секунд
+    camera = SilentCamera()
+    watcher = Presence(open_camera=lambda: camera, has_face=lambda frame: False)
+    watcher.start()
+    try:
+        deadline = time.monotonic() + 2
+        while watcher.active and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert watcher.active is False
+        assert camera.released
+    finally:
+        watcher.stop()
+
+
+class BlockingCamera(FakeCamera):
+    """read() застревает, пока тест его не отпустит: так ведёт себя камера, которая зависла."""
+
+    def __init__(self):
+        super().__init__()
+        self.entered = threading.Event()
+        self.gate = threading.Event()
+
+    def read(self):
+        self.entered.set()
+        self.gate.wait(5)
+        return True, object()
+
+
+def test_old_thread_releases_its_camera_after_timed_out_stop(monkeypatch):
+    # stop() не дождался застрявшего потока, а новый запуск не должен сбросить флаг старого потока.
+    monkeypatch.setattr(presence, "JOIN_S", 0.1, raising=False)
+    stuck = BlockingCamera()
+    cameras = iter([stuck, FakeCamera()])
+    watcher = Presence(open_camera=lambda: next(cameras), has_face=lambda frame: False)
+    watcher.start()
+    try:
+        assert stuck.entered.wait(2)  # поток застрял в read()
+        watcher.stop()  # ожидание истекло, поток остался в read()
+        watcher.start()  # новый запуск со второй камерой
+        stuck.gate.set()  # первый read() вернулся
+        deadline = time.monotonic() + 2
+        while not stuck.released and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert stuck.released
+        assert watcher.active
+    finally:
+        stuck.gate.set()
+        watcher.stop()
