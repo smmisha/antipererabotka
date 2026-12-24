@@ -25,6 +25,8 @@ class Summary:
     clock: int
     restart: int
     ai_min: int
+    reminders: int = 0  # карточек вместо перерыва, который держали программа или звонок
+    walks: int = 0  # перерывов, сделанных по ним
 
 
 def _hhmm(text: str) -> timedelta:
@@ -60,7 +62,7 @@ def summary(store: Storage, day: date, s: Settings) -> Summary:
     longest_s = 0
     for _, kind, payload in store.events(start, end):
         counts[kind] += 1
-        if kind in ("water_drunk", "idle_break"):
+        if kind in ("water_drunk", "idle_break", "break_done"):
             longest_s = max(longest_s, _stretch_s(payload.get("stretch_s")))
         if kind == "unlock":
             counts[f"unlock_{payload.get('method')}"] += 1
@@ -76,6 +78,8 @@ def summary(store: Storage, day: date, s: Settings) -> Summary:
         clock=counts["clock_change"],
         restart=counts["restart_during_lock"],
         ai_min=ai_minutes(store, day, s),
+        reminders=counts["break_reminder"],
+        walks=counts["break_done"],
     )
 
 

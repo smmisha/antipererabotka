@@ -6,12 +6,12 @@ import tkinter as tk
 from collections.abc import Callable
 from tkinter import ttk
 
+from . import winapi
 from .ui_button import round_corners
-from .ui_lock import ACCENT, ACCENT_ACTIVE, BG, CODE_BG, FG, LINE, MUTED, ON_ACCENT, SMALL_FONT, TEXT_FONT, WARN, dark_scrollbar, logo
+from .ui_lock import ACCENT, ACCENT_ACTIVE, BG, BRAND_FONT, CODE_BG, FG, LINE, MUTED, ON_ACCENT, SMALL_FONT, TEXT_FONT, WARN, dark_scrollbar, logo
 
 BAR = ACCENT
 REPORT_TITLE_FONT = ("Segoe UI", 26, "bold")
-BRAND_FONT = ("Segoe UI", 16, "bold")
 REPORT_MIN_SIZE = (400, 500)  # меньше не делаем: иначе текст и кнопки перестают помещаться
 REPORT_MAX_HEIGHT = 0.8  # доля высоты экрана; остальное — заголовок окна и панель задач
 REPORT_PAD_X = 36  # боковые отступы; это пиксели Tk, при масштабе Windows они не растут
@@ -116,8 +116,8 @@ class ReportWindow:
         win.bind("<MouseWheel>", lambda event: canvas.yview_scroll(-1 if event.delta > 0 else 1, "units"))
         head = tk.Frame(body, bg=BG)
         head.pack(anchor="w", pady=(12, 0))  # ниже верхнего края окна, а не впритык к заголовку
-        logo(head, BG, size=44).pack(side="left")
-        self._label(head, view["brand"], BRAND_FONT, FG).pack(side="left", padx=(14, 0))
+        logo(head, BG, size=28).pack(side="left")
+        self._label(head, view["brand"], BRAND_FONT, MUTED).pack(side="left", padx=(12, 0))
         self._label(body, view["title"], REPORT_TITLE_FONT, FG).pack(anchor="w", pady=(18, 0))
         self._label(body, view["date"], TEXT_FONT, MUTED).pack(anchor="w", pady=(4, 0))
         _rule(body).pack(fill="x", pady=(18, 16))
@@ -141,6 +141,7 @@ class ReportWindow:
         x = max(0, (screen_w - width) // 2)
         y = max(0, (screen_h - height) // 2)
         win.geometry(f"{width}x{height}+{x}+{y}")
+        winapi.dark_title(win.winfo_id())
 
     def _fit_width(self, canvas: tk.Canvas, item: int, width: int) -> None:
         """Содержимое занимает ширину окна, подписи переносятся внутри неё."""
@@ -152,50 +153,6 @@ class ReportWindow:
         label = _text(frame, text, font, fg)
         self._wrapped.append(label)
         return label
-
-
-class WarningWindow:
-    """Предупреждение перед блокировкой: окно поверх остальных, ввод не перехватывает."""
-
-    def __init__(self, root: tk.Tk, on_close: Callable[[], None]) -> None:
-        self.root = root
-        self.on_close = on_close
-        self.win: tk.Toplevel | None = None
-        self._countdown: tk.Label | None = None
-        self._shown: tuple[str, str] | None = None  # заголовок и текст открытого окна
-
-    def show(self, view: dict) -> None:
-        if self.win is not None and self._shown != (view["title"], view["text"]):  # другое предупреждение: окно строим заново
-            self.hide()
-        if self.win is None:
-            self._build(view)
-        self._countdown.config(text=view["countdown"])
-
-    def hide(self) -> None:
-        if self.win is not None:
-            self.win.destroy()
-            self.win = None
-            self._countdown = None
-
-    def _build(self, view: dict) -> None:
-        self._shown = view["title"], view["text"]
-        win = tk.Toplevel(self.root)
-        win.title(view["title"])
-        win.configure(bg=BG)
-        win.attributes("-topmost", True)
-        win.resizable(False, False)
-        win.protocol("WM_DELETE_WINDOW", self.on_close)
-        body = tk.Frame(win, bg=BG, padx=36, pady=28)
-        body.pack()
-        logo(body, BG, size=48).pack(anchor="w")
-        _text(body, view["title"], REPORT_TITLE_FONT, WARN).pack(anchor="w", pady=(14, 0))
-        _text(body, view["text"], TEXT_FONT, FG).pack(anchor="w", pady=(6, 14))
-        _rule(body).pack(fill="x", pady=(0, 14))
-        self._countdown = _text(body, "", TEXT_FONT, WARN)
-        if view["countdown"]:  # у сообщения об отказе отсчёта нет: пустую строку не оставляем
-            self._countdown.pack(anchor="w")
-        _action(body, view["button"], self.on_close).pack(pady=(18, 0))
-        self.win = win
 
 
 def _rule(frame: tk.Frame) -> tk.Frame:

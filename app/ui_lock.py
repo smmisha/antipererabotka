@@ -30,6 +30,7 @@ DARK_CODE_BG = "#101216"
 TITLE_FONT = ("Segoe UI", 36, "bold")
 TEXT_FONT = ("Segoe UI", 18)
 SMALL_FONT = ("Segoe UI", 13)
+BRAND_FONT = ("Segoe UI", 12, "bold")  # название программы рядом со знаком: в отчёте и настройках одинаковое
 CODE_FONT = ("Consolas", 24, "bold")
 COMPACT_TITLE_FONT = ("Segoe UI", 24, "bold")
 ROW_PAD = {"break": 12, "night": 10}  # отступ сверху и снизу каждой строки

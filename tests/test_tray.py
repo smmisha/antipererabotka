@@ -1,14 +1,15 @@
-"""Значок приложения: одна и та же капля в трее, в заголовке окон и на панели задач."""
+"""Значок приложения: одни и те же часы в трее, в заголовке окон и на панели задач."""
 
 from app import tray, winapi
 
 
-def test_drop_is_drawn_in_every_window_size():
+def test_clock_is_drawn_in_every_window_size():
     for size in tray.WINDOW_ICON_SIZES:
         image = tray.icon_image(size)
         assert image.size == (size, size)
-        assert image.getpixel((size // 2, size // 2))[:3] == (255, 255, 255)  # капля в середине
-        assert image.getpixel((0, 0))[3] == 0  # вокруг круга прозрачно
+        assert max(abs(a - b) for a, b in zip(image.getpixel((size // 2, size // 2)), (58, 123, 213, 255))) <= 2  # ось стрелок, цвет знака
+        assert image.getpixel((0, 0))[3] == 0  # вокруг часов прозрачно
+        assert image.getpixel((size // 4, size * 5 // 8))[3] < 255  # и внутри: это часы, а не залитый круг
 
 
 def test_window_icon_is_accepted_by_tk(root):

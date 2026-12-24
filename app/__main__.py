@@ -9,7 +9,6 @@ import traceback
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
-from tkinter import messagebox
 
 from . import ai_watch, config, usbkey, winapi
 from .core import night_for
@@ -17,6 +16,7 @@ from .failsafe import append_error_log
 from .runtime import Runtime
 from .storage import Storage
 from .tray import set_window_icon
+from .ui_card import show_message
 
 MUTEX_NORMAL = "Local\\antipererabotka-main"
 MUTEX_TEST = "Local\\antipererabotka-test"
@@ -128,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         if night.report <= now < night.morning:
             text += "\n\n" + cfg.texts["first_run_night"]
-        messagebox.showinfo(cfg.texts["first_run_title"], text, parent=root)
+        show_message(root, cfg.texts["first_run_title"], text, cfg.texts["warn_button"])
     runtime = Runtime(
         root,
         data=data,

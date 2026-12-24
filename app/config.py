@@ -277,12 +277,13 @@ FORMATTED_TEXTS = frozenset({
     "settings_clock", "settings_default", "settings_error_order", "settings_error_no_exit", "settings_error_time",
     "settings_error_integer", "settings_error_number", "usb_write_failed", "usb_night", "usb_config_broken",
     "usb_not_removable", "usb_done", "break_wait_present", "break_wait", "break_snooze", "ai_dark", "ai_detected",
-    "night_title", "night_now", "night_wait", "night_code_timer", "flash_timer", "warn_countdown", "report_warning",
+    "night_title", "night_now", "night_wait", "night_code_timer", "flash_timer", "break_warn_text", "report_warning",
     "report_left", "stat_active", "stat_water", "stat_snoozed", "stat_longest", "stat_emergency", "stat_usb",
     "stat_bypass", "stat_restart", "stat_ai", "tray_night", "tray_break", "tray_waiting", "program_warn_text",
     "power_left_sleep", "power_left_hibernate", "power_left_shutdown", "power_failed_sleep", "power_failed_hibernate",
     "power_failed_shutdown", "power_failed_awake", "power_reason_error", "settings_programs_full", "settings_error_program",
-    "settings_error_program_missing",
+    "settings_error_program_missing", "stat_reminders", "remind_title", "remind_program", "remind_later", "remind_again_title",
+    "remind_again_text", "remind_strip", "remind_night_text",
 })
 
 

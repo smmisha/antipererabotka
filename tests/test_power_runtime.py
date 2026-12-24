@@ -230,7 +230,7 @@ class World:
         monkeypatch.setattr(programs, "front_name", lambda: world.front)
         monkeypatch.setattr(runtime, "datetime", Clock)
         monkeypatch.setattr(runtime, "time", Time())
-        for name, fake in {"LockScreen": Lock, "ReportWindow": Window, "WarningWindow": Window, "SettingsWindow": Window, "Tray": Tray}.items():
+        for name, fake in {"LockScreen": Lock, "ReportWindow": Window, "WarningWindow": Window, "Card": Window, "SettingsWindow": Window, "Tray": Tray}.items():
             monkeypatch.setattr(runtime, name, fake)
         monkeypatch.setattr(runtime.presence, "Presence", Camera)
         folder.mkdir(exist_ok=True)
@@ -395,7 +395,7 @@ def test_zoom_at_bedtime_holds_the_lock_then_the_night_goes_on(make_world):
     when, view = w.warnings[0]
     assert when == at(31)
     assert view["text"] == RU["program_warn_text"].format(name="Zoom.exe")
-    assert w.rt.warn.view["countdown"] == RU["warn_countdown"].format(left="00:30")
+    assert w.rt.warn.view["countdown"] == "00:30"
     with pytest.raises(PowerOff):
         w.run(at(60))
     assert [shown for shown in w.locks if shown[1]] == [(at(32), True)]
@@ -957,6 +957,30 @@ def test_a_break_waits_for_a_program_and_comes_after_it(make_world):
     assert w.rt.lock.mode is None and w.rt.warn.view["text"] == RU["program_warn_text"].format(name="Zoom.exe")
     w.run(ended + timedelta(seconds=121))
     assert w.rt.lock.mode == "break"
+
+
+def test_getting_up_during_a_call_counts_the_break_and_the_water(make_world):
+    """Весь путь через опрос и кнопки карточки: предупреждение, карточка, отсчёт, вода. Экран ни разу не блокируется."""
+    w = make_world(ZOOM, start=DAY)
+    w.capture = {"Zoom.exe"}
+    w.start()
+    w.rt.core.restore_active(30 * 60)
+    w.last_input = w.now
+    w.step()
+    card = w.rt.remind
+    assert card.view["title"] == RU["remind_title"].format(minutes="5 минут") and w.rt.warn.view is None
+    card.view["buttons"][0][1]()
+    w.step(2)
+    assert card.view["id"] == "walk"
+    w.capture = set()  # собеседники разошлись, пока человек ходит
+    w.run(w.now + timedelta(minutes=5))
+    assert card.view["id"] == "done" and w.rt.warn.view is None
+    card.view["buttons"][0][1]()
+    w.step()
+    assert card.view is None and w.locks == [(w.locks[0][0], False)]
+    assert [kind for _, kind, _ in w.rows("break_reminder", "break_walk", "break_done", "water_drunk")] == [
+        "break_reminder", "break_walk", "break_done", "water_drunk"
+    ]
 
 
 @pytest.mark.parametrize(

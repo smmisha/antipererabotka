@@ -30,6 +30,9 @@ POWER_WAIT_S = 120.0  # Windows приняла команду, а компьют
 POWER_FIELDS = ("night_action", "night_action_ack")
 DAY_FIELDS = ("allowed_programs", *POWER_FIELDS)  # днём вступают сразу, ночью ждут утра
 OFFSET_STEP_S = 900.0  # смещения местного времени от UTC кратны 15 минутам
+CARD_OPEN_S = 120.0  # карточку напоминания не трогают столько: сворачивается в полоску
+WALK_GRACE_S = 10.0  # первые секунды после «Встаю» ввод не считается: само нажатие и мышь, которую задели, вставая
+NIGHT_CARD_S = 1800.0  # «Пора спать», пока программа держит ночную блокировку, повторяется через столько
 SHORT_CALL_S = 60  # звонок короче — это скорее проверка микрофона: начатый перерыв он не обнуляет
 # Сроки в местном времени: при сдвиге местного времени их переносим, чтобы длились столько же настоящих минут.
 LOCAL_TIMERS = ("break_since", "snooze_until", "_postponed_since", "lock_since", "_slept_at", "unlock_from", "unlock_until", "wait_until")
@@ -229,6 +232,17 @@ class Core:
         self._power_wait_s = 0.0
         self.power_ready = ""  # действие, которое пора начать на этом тике
         self.power_error: tuple[str, str, int] | None = None  # (действие, причина, код Windows)
+        # Напоминание вместо перерыва, который держит программа или звонок. Счётчики по тикам: перевод часов их не меняет.
+        self.card = ""  # due — пора вставать, again — после переноса, strip — свёрнуто, walk — отсчёт, done и water — вопрос о воде, night — «Пора спать»
+        self._card_s = 0.0  # сколько карточка открыта
+        self._card_wait_s = 0.0  # через сколько её показать: перенос или звонок, который спрятал начатый перерыв
+        self._held_s = 0.0  # сколько перерыв уже ждёт
+        self._holder: dict = {}  # кто его держит: данные события break_postponed
+        self._held_active_s = 0.0  # активное время, когда он начал ждать
+        self._walk_s = 0.0  # сколько прошло после «Встаю»
+        self._rest_s = 0.0  # сколько перерыва уже прошло без ввода: прерванный отсчёт продолжается, а не начинается заново
+        self._water_wait_s: float | None = None  # через сколько ещё раз спросить о воде
+        self._night_card_s = 0.0  # через сколько снова показать «Пора спать»
         self._night_skip_until = night_skip_until  # первое сохранение с «утром»: ночь до этого времени не блокируется
 
     def _random_code(self) -> str:
@@ -330,6 +344,16 @@ class Core:
         if action in ONCE_ACTIONS:
             left = max(left, POWER_CALM_S - self._power_calm_s)
         return max(0.0, left)
+
+    @property
+    def stretch_s(self) -> float:
+        """Сколько человек без перерыва. Пока перерыв ждёт, считаем всё время: на звонке слушают и без ввода."""
+        return max(self.active_s, self._held_active_s + self._held_s)
+
+    @property
+    def walk_left(self) -> float:
+        """Секунды до конца перерыва, начатого кнопкой «Встаю»."""
+        return max(0.0, self.s.break_min_lock_s - self._rest_s)
 
     def lock_returns_in(self, now: datetime) -> float:
         """Секунды до возврата блокировки или перерыва: ждём и конца разблокировки, и программу."""
@@ -442,7 +466,8 @@ class Core:
             self._power_wait_s -= dt
             if self._power_wait_s <= 0:  # выключение остановила другая программа: блокировка возвращается
                 ev.extend(self.power_failed(now, self._power_running, "blocked"))
-        busy = in_call or self._hold_s > 0  # программа из списка откладывает перерыв так же, как звонок
+        # Программа из списка откладывает перерыв так же, как звонок. После «Встаю» перерыв уже идёт: программа могла замолчать, экран не блокируем.
+        busy = in_call or self._hold_s > 0 or self.card == "walk"
         if self.break_since is not None and present:
             self._break_present_s += dt  # перерыв стоит, пока человек у экрана
         if locked_night:
@@ -473,6 +498,10 @@ class Core:
             self._unflushed_s += dt
         self._schedule_break(now, in_night, busy, ev)
         self._warn_before_break(now, in_night, busy, ev)
+        if in_night:
+            self._remind_night(now, dt, ev)
+        else:
+            self._remind_day(now, idle_s, dt, ev)
         return ev
 
     def _follow_program(self, program: str, reason: str, dt: float, resumed: bool) -> None:
@@ -493,18 +522,26 @@ class Core:
                 return  # отсрочку держим, пока перерыв не закончился, в том числе отложенный «Отложить»
             if self._postponed_since is None:
                 self._postponed_since = now
-                held = self.held_program
-                ev.append(Event("break_postponed", now, {"reason": "program", "program": held} if held else {"reason": "call"}))
+                self._held_active_s, self._held_s = self.active_s, 0.0
+                # Перерыв уже был на экране: звонок только начался, с напоминанием подождём
+                self._card_wait_s = 0.0 if self.break_since is None else SHORT_CALL_S
+                self._holder = {"reason": "call"}
+                self._holder = self._held_by()
+                ev.append(Event("break_postponed", now, self._holder))
             if self.break_since is not None:
                 self._served_s = self.s.break_min_lock_s - self.break_wait_left(now)
             self.break_since = None
             return
-        short = self._postponed_since is not None and (now - self._postponed_since).total_seconds() < SHORT_CALL_S
+        postponed = self._postponed_since is not None
+        short = postponed and (now - self._postponed_since).total_seconds() < SHORT_CALL_S
         self._postponed_since = None
         if self.break_since is None and self._break_due(now, in_night):
             # Микрофон мигнул на несколько секунд: перерыв продолжается, а не начинается сначала. После настоящего звонка — заново.
-            self.break_since = now - timedelta(seconds=self._served_s if short else 0.0)
-            self._served_s = 0.0
+            served = max(self._served_s if short else 0.0, self._rest_s)
+            self.break_since = now - timedelta(seconds=min(served, self.s.break_min_lock_s))
+            self._served_s = self._rest_s = 0.0
+            if postponed and not short:
+                self.snoozed = True  # перерыв уже ждал программу или звонок: ещё раз отложить нельзя
             self._break_present_s = 0.0
             self.snooze_until = None
             ev.append(Event("break_shown", now))
@@ -529,6 +566,75 @@ class Core:
             self._break_warned = True
             self._break_warning_on = True
             ev.append(Event("break_warning", now))
+
+    # Напоминание, пока перерыв или ночную блокировку держит программа
+
+    def _held_by(self) -> dict:
+        """Кто держит перерыв. Программа могла замолчать, пока человек ходит: тогда та, из-за которой перерыв начал ждать."""
+        held = self.held_program
+        return {"reason": "program", "program": held} if held else self._holder
+
+    def _remind_day(self, now: datetime, idle_s: float, dt: float, ev: list[Event]) -> None:
+        """Перерыв ждёт программу или звонок: экран открыт, но о перерыве напоминает карточка в углу."""
+        if self.card == "night":
+            self.card = ""
+        self._night_card_s = 0.0
+        if self.break_since is not None:  # перерыв на экране: там и про воду, и про разминку
+            self.card, self._water_wait_s = "", None
+            return
+        if self._postponed_since is None or not self._break_due(now, False):
+            if self.card in ("due", "again", "strip", "walk"):
+                self.card = ""
+            self._ask_water_again(dt)
+            return
+        self._held_s += dt
+        self._water_wait_s = None  # пора снова вставать: вопрос о воде прошлого перерыва уже не нужен
+        self._card_s += dt
+        if self.card == "walk":
+            self._walk(now, idle_s, dt, ev)
+        elif self.card in ("due", "again"):
+            if self._card_s >= CARD_OPEN_S:
+                self.card = "strip"
+        elif self.card != "strip":
+            self.card = ""
+            self._card_wait_s -= dt
+            if self._card_wait_s <= 0:
+                self._open_card()
+                ev.append(Event("break_reminder", now, {**self._held_by(), "again": self.snoozed}))
+
+    def _open_card(self) -> None:
+        self.card, self._card_s = "again" if self.snoozed else "due", 0.0
+
+    def _walk(self, now: datetime, idle_s: float, dt: float, ev: list[Event]) -> None:
+        """Отсчёт после «Встаю»: засчитывается, только если к мыши и клавиатуре не прикасались."""
+        self._walk_s += dt
+        self._rest_s += dt
+        if self._walk_s - idle_s > WALK_GRACE_S:
+            self._open_card()
+            ev.append(Event("break_interrupted", now, {"left_s": round(self.walk_left)}))
+        elif self.walk_left == 0:
+            ev.append(Event("break_done", now, {**self._held_by(), "stretch_s": round(self.stretch_s)}))
+            self._end_break()
+            self.card = "done"
+
+    def _ask_water_again(self, dt: float) -> None:
+        if self._water_wait_s is not None:
+            self._water_wait_s -= dt
+            if self._water_wait_s <= 0:
+                self.card, self._water_wait_s = "water", None
+
+    def _remind_night(self, now: datetime, dt: float, ev: list[Event]) -> None:
+        """Ночную блокировку держит программа: «Пора спать» сразу и потом каждые NIGHT_CARD_S."""
+        self._water_wait_s = None
+        if self.card != "night":
+            self.card = ""
+        if not self._night_held or self._unlocked(now):
+            self.card, self._night_card_s = "", 0.0
+            return
+        self._night_card_s -= dt
+        if self._night_card_s <= 0:
+            self.card, self._night_card_s = "night", NIGHT_CARD_S
+            ev.append(Event("night_reminder", now, {"program": self._program}))
 
     def _check_time(self, now: datetime, ticks_ms: int, wall: float, was_locked: bool, ev: list[Event]) -> tuple[float, bool]:
         if self._last is None:
@@ -675,7 +781,7 @@ class Core:
         """За warn_before_lock_s до конца разблокировки или ожидания программы: предупреждение один раз, потом экран заблокируется.
         Программу учитываем, только если она правда что-то держит: ночную блокировку или перерыв, который не ждёт ещё и звонка."""
         held = self._hold_s > 0 and (self._night_held or (self._postponed_since is not None and not in_call))
-        if self._in_use or not (self._unlocked(now) or held):
+        if self._in_use or self.card == "walk" or not (self._unlocked(now) or held):
             self._warning_on = False
             if self._in_use:
                 self._warned = False  # программа снова занята: перед блокировкой предупредим заново
@@ -758,7 +864,10 @@ class Core:
         self.snooze_until = None
         self.break_since = None
         self._postponed_since = None
-        self._served_s = 0.0
+        self._served_s = self._rest_s = 0.0
+        self._held_s = self._held_active_s = self._card_wait_s = 0.0
+        if self.card in ("due", "again", "strip", "walk"):
+            self.card = ""
 
     def _apply_pending(self, now: datetime, ev: list[Event]) -> None:
         if self._pending is None or now < self._pending[1]:
@@ -806,6 +915,43 @@ class Core:
         self.snooze_until = now + timedelta(minutes=self.s.snooze_min)
         self.break_since = None
         return [Event("break_snoozed", now)]
+
+    # Кнопки напоминания. Карточка меняется раз в секунду: нажатие не из того состояния ничего не делает.
+
+    def remind_go(self, now: datetime) -> list[Event]:
+        """«Встаю»: пошёл отсчёт перерыва."""
+        if self.card not in ("due", "again", "strip"):
+            return []
+        self.card, self._walk_s = "walk", 0.0
+        return [Event("break_walk", now)]
+
+    def remind_later(self, now: datetime) -> list[Event]:
+        """«Через 10 минут»: один перенос на перерыв, общий с «Отложить» на экране перерыва."""
+        if self.card != "due":
+            return []
+        self.card, self.snoozed, self._card_wait_s = "", True, self.s.snooze_min * 60
+        return [Event("break_snoozed", now, {"reminder": True})]
+
+    def remind_fold(self) -> None:
+        if self.card == "again":
+            self.card = "strip"
+
+    def remind_water(self, now: datetime, drunk: bool) -> list[Event]:
+        """Ответ на «Вода выпита?». После «Ещё нет» спросим ещё один раз."""
+        asked, first = self.card in ("done", "water"), self.card == "done"
+        if not asked:
+            return []
+        self.card = ""
+        if drunk:
+            return [Event("water_drunk", now, {"reminder": True})]
+        if first:
+            self._water_wait_s = self.s.snooze_min * 60
+        return []
+
+    def remind_ok(self) -> None:
+        """«Понятно» под «Пора спать»: до следующего раза."""
+        if self.card == "night":
+            self.card = ""
 
     def report_closed(self) -> None:
         self.report_open = False

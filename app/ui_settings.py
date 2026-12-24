@@ -14,9 +14,8 @@ from .config import ACK_ACTIONS, PROGRAMS_MAX, Settings
 from .settings_form import FIELDS, REFUSED_PROGRAMS, TABS, Field, FormError, apply_form
 from .texts import LANGUAGES
 from .ui_button import round_corners
-from .ui_lock import ACCENT, ACCENT_ACTIVE, BG, BUTTON, BUTTON_ACTIVE, CODE_BG, FG, LINE, MUTED, ON_ACCENT, SMALL_FONT, WARN, dark_scrollbar, logo
+from .ui_lock import ACCENT, ACCENT_ACTIVE, BG, BRAND_FONT, BUTTON, BUTTON_ACTIVE, CODE_BG, FG, LINE, MUTED, ON_ACCENT, SMALL_FONT, WARN, dark_scrollbar, logo
 
-BRAND_FONT = ("Segoe UI", 12, "bold")
 TITLE_FONT = ("Segoe UI", 22, "bold")
 HEAD_FONT = ("Segoe UI", 14, "bold")
 HINT_FONT = ("Segoe UI", 10)
@@ -104,6 +103,7 @@ class SettingsWindow:
             if draft:
                 self._restore(draft)
             self._place()
+            winapi.dark_title(win.winfo_id())
         self.win.deiconify()
         self.win.lift()
         self.win.focus_force()

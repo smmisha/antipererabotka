@@ -8,7 +8,7 @@ from app.core import Core
 from app.runtime import Runtime
 from app.storage import Storage
 from app.texts import TEXTS
-from app.ui_report import WarningWindow
+from app.ui_card import WarningWindow
 
 NORMAL = Settings(break_interval_min=60)  # предупреждение за warn_before_lock_s (60 с) до перерыва
 
@@ -107,7 +107,8 @@ def test_break_warning_window_shows_the_break_countdown():
     rt.cfg = SimpleNamespace(texts=TEXTS["ru"])
     view = rt._warning_view(t.now)
     assert view["title"] == "Скоро перерыв"
-    assert view["countdown"] == "Блокировка через 00:50"
+    assert view["countdown"] == "00:50"
+    assert view["text"] == "Сохрани работу. Экран закроется на 5 минут: встань, подвигайся и выпей воды."
 
 
 def test_night_warning_says_a_restart_does_not_cancel_the_lock(tmp_path):
@@ -130,13 +131,13 @@ def test_warning_window_is_rebuilt_for_another_warning(root):
     first = window.win
     window.show({"title": "Второе", "text": "текст", "countdown": "2", "button": "ok"})
     assert window.win is not first
-    assert window._countdown.cget("text") == "2"
+    assert window._big.cget("text") == "2"
     window.show({"title": "Второе", "text": "текст", "countdown": "3", "button": "ok"})
-    assert window._countdown.cget("text") == "3"
+    assert window._big.cget("text") == "3"
     second = window.win
     window.show({"title": "Второе", "text": "другой текст", "countdown": "3", "button": "ok"})
     assert window.win is not second  # у предупреждений про разблокировку и про программу один заголовок
-    assert window._countdown.winfo_manager() == "pack"
+    assert window._big.winfo_manager() == "pack"
     window.show({"title": "Отказ", "text": "текст", "countdown": "", "button": "ok"})
-    assert window._countdown.winfo_manager() == ""  # отсчёта нет: пустой строки в окне тоже
+    assert window._big.winfo_manager() == ""  # отсчёта нет: пустой строки в окне тоже
     window.hide()

@@ -73,6 +73,24 @@ user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WP
 user32.DefWindowProcW.restype = ctypes.c_ssize_t
 user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+user32.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, wintypes.LPVOID, wintypes.UINT]
+user32.GetAncestor.restype = wintypes.HWND
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+user32.SetWindowDisplayAffinity.restype = wintypes.BOOL
+user32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+SPI_GETWORKAREA = 0x30
+GA_ROOT = 2
+GWL_EXSTYLE = -20
+WS_EX_NOACTIVATE = 0x08000000
+WM_MOUSEACTIVATE = 0x21
+WM_NCDESTROY = 0x82
+MA_NOACTIVATE = 3
+WDA_EXCLUDEFROMCAPTURE = 0x11
+DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 powrprof.IsPwrSuspendAllowed.restype = wintypes.BOOLEAN  # один байт: без restype в ответ попал бы мусор из старших
 powrprof.IsPwrSuspendAllowed.argtypes = []
 powrprof.SetSuspendState.restype = wintypes.BOOLEAN
@@ -662,6 +680,59 @@ def _pause_count(output: str) -> int | None:
 
 def foreground(hwnd: int) -> None:
     user32.SetForegroundWindow(hwnd)
+
+
+def work_area() -> tuple[int, int, int, int]:
+    """(слева, сверху, справа, снизу) основного монитора без панели задач."""
+    rect = wintypes.RECT()
+    if not user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(rect), 0):
+        return 0, 0, user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+    return rect.left, rect.top, rect.right, rect.bottom
+
+
+_SUBCLASSPROC = ctypes.WINFUNCTYPE(
+    ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM, ctypes.c_size_t, ctypes.c_size_t
+)
+comctl32 = ctypes.WinDLL("comctl32")
+comctl32.SetWindowSubclass.restype = comctl32.RemoveWindowSubclass.restype = wintypes.BOOL
+comctl32.SetWindowSubclass.argtypes = [wintypes.HWND, _SUBCLASSPROC, ctypes.c_size_t, ctypes.c_size_t]
+comctl32.RemoveWindowSubclass.argtypes = [wintypes.HWND, _SUBCLASSPROC, ctypes.c_size_t]
+comctl32.DefSubclassProc.restype = ctypes.c_ssize_t
+comctl32.DefSubclassProc.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+
+@_SUBCLASSPROC
+def _no_activate(hwnd, message, wparam, lparam, _id, _data):
+    """Tk на щелчок сам делает окно активным, даже с WS_EX_NOACTIVATE. Отвечаем за него: щелчок принять, окно не активировать."""
+    if message == WM_MOUSEACTIVATE:
+        return MA_NOACTIVATE
+    if message == WM_NCDESTROY:
+        comctl32.RemoveWindowSubclass(hwnd, _no_activate, 1)
+    return comctl32.DefSubclassProc(hwnd, message, wparam, lparam)
+
+
+def quiet_window(hwnd: int, shared: bool = True) -> None:
+    """Окно не становится активным даже от щелчка. shared=False — ещё и не попадает в запись и трансляцию экрана
+    (Windows 10 2004 и новее; отказ не важен). hwnd — любое окно внутри."""
+    top = user32.GetAncestor(hwnd, GA_ROOT)
+    style = user32.GetWindowLongPtrW(top, GWL_EXSTYLE)
+    if style & WS_EX_NOACTIVATE:
+        return
+    user32.SetWindowLongPtrW(top, GWL_EXSTYLE, style | WS_EX_NOACTIVATE)
+    comctl32.SetWindowSubclass(top, _no_activate, 1, 0)
+    if not shared:
+        user32.SetWindowDisplayAffinity(top, WDA_EXCLUDEFROMCAPTURE)
+
+
+def dark_title(hwnd: int) -> None:
+    """Тёмный заголовок окна. Старая Windows 10 такого не умеет: заголовок остаётся светлым."""
+    on = ctypes.c_int(1)
+    try:
+        dwmapi = ctypes.WinDLL("dwmapi")
+        dwmapi.DwmSetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+        dwmapi.DwmSetWindowAttribute(user32.GetAncestor(hwnd, GA_ROOT), DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(on), ctypes.sizeof(on))
+    except (OSError, AttributeError):
+        pass
 
 
 def single_instance(name: str):

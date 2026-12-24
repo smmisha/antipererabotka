@@ -79,7 +79,7 @@ def runtime_with(core, journal):
 
 def screen(break_visible=False, lock_visible=False):
     return SimpleNamespace(
-        break_visible=break_visible, lock_visible=lock_visible, report_open=False, warning_visible=False, break_warning_visible=False, s=Settings()
+        card="", break_visible=break_visible, lock_visible=lock_visible, report_open=False, warning_visible=False, break_warning_visible=False, s=Settings()
     )
 
 
@@ -143,7 +143,7 @@ def test_step_postpones_break_while_a_call_runs(monkeypatch):
     rt._step()
 
     assert not core.break_visible
-    assert journal.pairs() == [("break_postponed", {"reason": "call"})]
+    assert journal.pairs() == [("break_postponed", {"reason": "call"}), ("break_reminder", {"reason": "call", "again": False})]
 
 
 @pytest.mark.parametrize(("camera_on", "webcam"), [(True, False), (False, True)])

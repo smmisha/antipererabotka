@@ -20,8 +20,9 @@ from .core import Core, Event, bypass_event, clock_events, flash_code as make_fl
 from .failsafe import ErrorThrottle, FailCounter, append_error_log
 from .storage import Storage
 from .tray import Tray
+from .ui_card import Card, WarningWindow
 from .ui_lock import LockScreen
-from .ui_report import ReportWindow, WarningWindow
+from .ui_report import ReportWindow
 from .ui_settings import SettingsWindow
 
 if TYPE_CHECKING:
@@ -61,6 +62,20 @@ PREVIEW_SCALE, PREVIEW_ZONE = 1.25, (961, 504)  # фон в настройках
 
 def _num(value: float) -> str:
     return str(int(value)) if float(value).is_integer() else str(value)
+
+
+def _minutes(texts: dict, value: float) -> str:
+    """«1 минуту», «2 минуты», «5 минут»: число и слово в нужной форме. Форм две (английский) или три."""
+    forms = texts["minutes_forms"].split("|")
+    if len(forms) < 3:
+        form = forms[0] if value == 1 else forms[-1]
+    elif value % 1:
+        form = forms[1]
+    elif value % 10 == 1 and value % 100 != 11:
+        form = forms[0]
+    else:
+        form = forms[1] if 2 <= value % 10 <= 4 and not 12 <= value % 100 <= 14 else forms[2]
+    return f"{_num(value)} {form}"
 
 
 def _mmss(seconds: float) -> str:
@@ -105,6 +120,7 @@ class Runtime:
     _poll_mark: tuple[float, float] | None = None  # тики и часы прошлого опроса, в секундах
     _sleep_code = 0  # код Windows последнего отказа обычного сна
     _notice: tuple[str, str, int] | None = None  # отказ ночного действия, о котором ещё не сказали вне блокировки
+    remind: Card | None = None  # напоминание, пока перерыв или блокировку держит программа
     _notice_shown = False  # в окне предупреждения сейчас он, а не «Скоро блокировка»
 
     def __init__(
@@ -141,7 +157,8 @@ class Runtime:
             on_test_exit=self.test_exit if test else None,
         )
         self.report = ReportWindow(root, on_close=self.report_closed, on_ai=self.ai_request)
-        self.warn = WarningWindow(root, on_close=self.warning_closed)
+        self.warn = WarningWindow(root, on_close=self.warning_closed, brand=self._brand)
+        self.remind = Card(root, brand=self._brand, shared=False)  # карточка появляется посреди звонка: собеседникам её видеть незачем
         self.settings_ui = SettingsWindow(
             root,
             view=self._settings_view,
@@ -426,6 +443,8 @@ class Runtime:
         self.lock.hide()
         self.report.hide()
         self.warn.hide()  # окно «Скоро блокировка» тоже снимаем, иначе оно остаётся поверх аварийного режима
+        if self.remind is not None:
+            self.remind.hide()
         self.presence.stop()  # камера выключается вместе с блокировкой
         winapi.keep_awake(False)
         if self.guard.active:
@@ -623,13 +642,16 @@ class Runtime:
             self.report.hide()
             self._report_data = None
         notice = False
-        if core.warning_visible or core.break_warning_visible:
+        card = core.card if kind is None else ""  # все карточки в одном углу: на экране одна
+        if (core.warning_visible or core.break_warning_visible) and card != "walk":
+            card = ""
             self.warn.show(self._warning_view(now))
-        elif self._notice is not None and kind is None and not core.held_program and not core.power_running:
+        elif self._notice is not None and kind is None and not card and not core.held_program and not core.power_running:
             notice = self._show_notice()
         else:
             self.warn.hide()
         self._notice_shown = notice
+        self._show_reminder(now, card)
         self.tray.set_title(self._tray_title(now))
         if appeared:
             self._pause_media(now)  # блокировка уже на экране и с перехватом клавиш: теперь музыка и видео
@@ -660,6 +682,19 @@ class Runtime:
             self._notice = None
             self.warn.hide()
             return False
+
+    def _show_reminder(self, now: datetime, card: str) -> None:
+        """Ошибка карточки не должна копиться в аварийный режим и снимать блокировки, как в _show_report."""
+        if self.remind is None:
+            return
+        try:
+            if card:
+                self.remind.show(self._reminder_view(now, card))
+            else:
+                self.remind.hide()
+        except Exception:
+            self._record_error()
+            self.remind.hide()
 
     def _show_report(self, now: datetime) -> None:
         """Ошибка статистики (например, испорченная строка журнала) не должна копиться в аварийный режим и снимать блокировку:
@@ -734,6 +769,15 @@ class Runtime:
 
     def test_exit(self) -> None:
         self.storage.log(self.core.test_escape(datetime.now()))
+
+    def _remind(self, act) -> None:
+        """Кнопка напоминания. act — действие ядра. Карточку обновляем сразу, а не на следующем опросе."""
+        self._write_journal(act(datetime.now()) or [])
+        self.root.after(1, self._refresh_reminder)  # не из самой кнопки: её окно сейчас закроется
+
+    def _refresh_reminder(self) -> None:
+        if self._lock_kind is None and self.remind is not None and self.warn.win is None:
+            self._show_reminder(datetime.now(), self.core.card)
 
     def report_closed(self) -> None:
         self.core.report_closed()
@@ -1271,8 +1315,8 @@ class Runtime:
             left = self.core.s.break_interval_min * 60 - self.core.active_s
             return {
                 "title": t["break_warn_title"],
-                "text": t["break_warn_text"],
-                "countdown": t["warn_countdown"].format(left=_mmss(left)),
+                "text": t["break_warn_text"].format(minutes=self._break_minutes()),
+                "countdown": _mmss(left),
                 "button": t["warn_button"],
             }
         held = self.core.held_program
@@ -1280,9 +1324,69 @@ class Runtime:
         return {
             "title": t["warn_title"],
             "text": t["program_warn_text"].format(name=held) if held and not opened else t["warn_text"],
-            "countdown": t["warn_countdown"].format(left=_mmss(self.core.lock_returns_in(now))),
+            "countdown": _mmss(self.core.lock_returns_in(now)),
             "button": t["warn_button"],
         }
+
+    def _brand(self) -> str:
+        return self.cfg.texts["app_name"]
+
+    def _break_minutes(self) -> str:
+        """Длина перерыва словами: «5 минут»."""
+        seconds = self.core.s.break_min_lock_s
+        return _minutes(self.cfg.texts, max(1, round(seconds / 60)))
+
+    def _reminder_view(self, now: datetime, card: str) -> dict:
+        t = self.cfg.texts
+        core = self.core
+        name = core.held_program
+        name = name[:-4] if name.lower().endswith(".exe") else name
+        why = t["remind_program"].format(name=name) if name else t["remind_call"]
+        minutes = self._break_minutes()
+        stretch = max(1, int(core.stretch_s // 60))
+        go = (t["remind_go"], lambda: self._remind(core.remind_go))
+        view = {"id": card, "strip": card == "strip", "big": "", "lines": [], "note": "", "buttons": []}
+        if card == "due":
+            later = (t["remind_later"].format(minutes=_minutes(t, core.s.snooze_min)), lambda: self._remind(core.remind_later))
+            view |= {
+                "title": t["remind_title"].format(minutes=minutes),
+                "lines": [t["remind_move"], t["remind_water"]],
+                "note": why,
+                "buttons": [go, later],
+            }
+        elif card == "again":
+            view |= {
+                "title": t["remind_again_title"].format(minutes=_minutes(t, stretch)),
+                "lines": [t["remind_again_text"].format(minutes=minutes), t["remind_water"]],
+                "note": f"{t['remind_used']} {why}",
+                "buttons": [go, (t["remind_fold"], lambda: self._remind(lambda _now: core.remind_fold()))],
+            }
+        elif card == "strip":
+            view |= {"title": t["remind_strip"].format(min=stretch), "buttons": [go]}
+        elif card == "walk":
+            view |= {
+                "title": t["remind_walk_title"],
+                "big": _mmss(core.walk_left),
+                "lines": [t["remind_walk_text"]],
+                "note": t["remind_walk_note"],
+            }
+        elif card == "night":
+            view |= {
+                "title": t["remind_night_title"],
+                "lines": [t["remind_night_text"].format(now=now.strftime("%H:%M"))],
+                "note": why,
+                "buttons": [(t["warn_button"], lambda: self._remind(lambda _now: core.remind_ok()))],
+            }
+        else:  # done и water
+            view |= {
+                "title": t["remind_done_title"] if card == "done" else t["remind_water_title"],
+                "lines": [t["remind_water_ask"]],
+                "buttons": [
+                    (t["remind_water_yes"], lambda: self._remind(lambda at: core.remind_water(at, True))),
+                    (t["remind_water_no"], lambda: self._remind(lambda at: core.remind_water(at, False))),
+                ],
+            }
+        return view
 
     def _report_view(self, now: datetime) -> dict:
         t = self.cfg.texts
@@ -1308,6 +1412,7 @@ class Runtime:
                 t["stat_active"].format(hours=summary.active_h),
                 t["stat_water"].format(n=summary.water),
                 t["stat_snoozed"].format(n=summary.snoozed),
+                *([t["stat_reminders"].format(n=summary.reminders, done=summary.walks)] if summary.reminders else []),
                 t["stat_longest"].format(minutes=summary.longest_min),
                 t["stat_emergency"].format(n=summary.emergency),
                 t["stat_usb"].format(n=summary.usb),

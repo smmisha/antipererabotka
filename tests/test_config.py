@@ -568,3 +568,12 @@ def test_morning_before_eight_needs_no_ai_cap_in_the_file(tmp_path):
     path = tmp_path / "config.json"
     path.write_text(json.dumps({"settings": settings}), encoding="utf-8")
     assert load(path).settings.ai_cap_time == "07:00"
+
+
+def test_a_removed_text_and_an_own_warning_do_not_break_the_update(tmp_path):
+    """Версия 1.0.3 знала warn_countdown, а break_warn_text был без {minutes}. Файл с ними читается, правка остаётся."""
+    own = {"warn_countdown": "Осталось {left}", "break_warn_text": "Сохрани всё!"}
+    cfg = load(write_config(tmp_path, {"settings": {"break_interval_min": 45}, "texts": own}))
+    assert cfg.settings.break_interval_min == 45
+    assert cfg.texts["break_warn_text"].format(minutes="5 минут") == "Сохрани всё!"
+    assert "warn_countdown" not in cfg.texts

@@ -8,7 +8,9 @@ import tkinter as tk
 from collections.abc import Callable
 
 import pystray
-from PIL import Image, ImageDraw
+from PIL import Image
+
+from .ui_lock import _smooth_logo
 
 WINDOW_ICON_SIZES = (16, 20, 24, 32, 40, 48, 64)  # заголовок окна и панель задач при масштабе от 100 до 200 %
 
@@ -45,18 +47,12 @@ class Tray:
 
 
 def icon_image(size: int = 64) -> Image.Image:
-    """Значок приложения: белая капля в синем круге. Рисуется крупнее и уменьшается, чтобы края были гладкими."""
-    scale = size * 4 / 64
-    image = Image.new("RGBA", (size * 4, size * 4), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
-    draw.ellipse([v * scale for v in (4, 4, 60, 60)], fill=(58, 123, 213, 255))
-    drop = ((32, 12), (46, 34), (40, 46), (24, 46), (18, 34))
-    draw.polygon([(x * scale, y * scale) for x, y in drop], fill=(255, 255, 255, 255))
-    return image.resize((size, size), Image.LANCZOS)
+    """Знак приложения: те же часы, что в окнах. Линии толще, чем у крупного знака: значок показывают в 16 — 32 пикселях."""
+    return _smooth_logo(size, size * 0.06, max(2, round(size / 9)))
 
 
 def set_window_icon(root: tk.Tk) -> None:
-    """Капля вместо пера Tk в заголовке окон. Для панели задач нужен ещё winapi.set_app_id(). Окна, созданные после вызова, получают значок."""
+    """Часы вместо пера Tk в заголовке окон. Для панели задач нужен ещё winapi.set_app_id(). Окна, созданные после вызова, получают значок."""
     photos = []
     for size in WINDOW_ICON_SIZES:
         png = io.BytesIO()
